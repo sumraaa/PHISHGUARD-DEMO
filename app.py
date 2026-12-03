@@ -7,11 +7,14 @@ extraction; never fetches, resolves, or opens submitted URLs.
 from __future__ import annotations
 
 import csv
+import ipaddress
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import joblib
 import numpy as np
@@ -29,6 +32,13 @@ from flask import (
 from phishguard.features import FEATURE_NAMES, extract_url_features
 
 MAX_URL_LENGTH = 4096
+ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
+_SCHEME_WITH_SLASHES_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://(.*)$")
+_KNOWN_OTHER_SCHEME_RE = re.compile(
+    r"^(javascript|data|vbscript|file|mailto|ftp|about|blob|tel|ws|wss):",
+    re.IGNORECASE,
+)
+_NUMERIC_DOTTED_RE = re.compile(r"^\d+(?:\.\d+)*$")
 SAFETY_DISCLAIMER = (
     "Predictions and class probabilities are uncalibrated classifier estimates "
     "based solely on URL text features—not a definitive risk score. PHISHGUARD "
@@ -296,20 +306,136 @@ def load_artifacts(models_dir: str | Path = "outputs/models") -> LoadedArtifacts
     )
 
 
+def _is_valid_hostname_label(label: str) -> bool:
+    """Validate one dot-separated hostname label cleanly without network calls."""
+    if not label or len(label) > 63:
+        return False
+    if label.startswith("-") or label.endswith("-"):
+        return False
+    return all(ch.isalnum() or ch == "-" for ch in label)
+
+
+def _validate_hostport(hostport: str) -> str | None:
+    """Validate authority host and optional port; return an error message or None."""
+    if not hostport:
+        return "URL is missing a hostname."
+
+    if hostport.startswith("["):
+        end_bracket = hostport.find("]")
+        if end_bracket == -1:
+            return "URL has a malformed IPv6 host (missing closing bracket)."
+        ip_literal = hostport[1:end_bracket]
+        tail = hostport[end_bracket + 1 :]
+        if not ip_literal:
+            return "URL is missing an IPv6 hostname inside brackets."
+        try:
+            ipaddress.IPv6Address(ip_literal)
+        except ValueError:
+            return "URL contains a malformed IPv6 address."
+        if tail:
+            if not tail.startswith(":") or len(tail) < 2:
+                return "URL contains a malformed port after the IPv6 host."
+            port_str = tail[1:]
+            if not (port_str.isascii() and port_str.isdigit()):
+                return "URL port must be a number between 1 and 65535."
+            port_num = int(port_str)
+            if port_num < 1 or port_num > 65535:
+                return "URL port must be between 1 and 65535."
+        return None
+
+    if "[" in hostport or "]" in hostport:
+        return "URL contains malformed brackets in the hostname."
+
+    if ":" in hostport:
+        if hostport.count(":") > 1:
+            return "URL contains a malformed host or port."
+        host, _, port_str = hostport.partition(":")
+        if not host:
+            return "URL is missing a hostname before the port."
+        if not (port_str and port_str.isascii() and port_str.isdigit()):
+            return "URL port must be a number between 1 and 65535."
+        port_num = int(port_str)
+        if port_num < 1 or port_num > 65535:
+            return "URL port must be between 1 and 65535."
+    else:
+        host = hostport
+
+    if len(host) > 253 or host.startswith(".") or host.endswith(".") or ".." in host:
+        return "URL contains a malformed hostname."
+
+    if _NUMERIC_DOTTED_RE.fullmatch(host):
+        if host.count(".") != 3:
+            return "URL contains an incomplete or malformed IPv4 address."
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            return "URL contains an out-of-range or malformed IPv4 address."
+        return None
+
+    labels = host.split(".")
+    if len(labels) > 1 and labels[-1].isascii() and labels[-1].isdigit():
+        return "URL hostname has an invalid numeric top-level label."
+    if not all(_is_valid_hostname_label(label) for label in labels):
+        return "URL contains an invalid character or empty label in the hostname."
+
+    return None
+
+
 def validate_url_input(raw_url: str | None) -> tuple[str | None, str | None]:
-    """Validate submitted URL text without any network or DNS operations."""
+    """Validate http/https URL syntax purely from text without any network calls."""
     if raw_url is None:
-        return None, "Please enter a URL string to analyze."
+        return None, "Please enter a URL starting with http:// or https://."
+
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_url):
+        return None, "URL contains invalid control or newline characters."
 
     cleaned = raw_url.strip()
     if not cleaned:
-        return None, "Please enter a non-empty URL string."
+        return None, "Please enter a non-empty URL starting with http:// or https://."
+
+    if any(ch.isspace() for ch in cleaned):
+        return None, "URL cannot contain spaces or whitespace characters."
 
     if len(cleaned) > MAX_URL_LENGTH:
         return None, f"URL exceeds maximum supported length of {MAX_URL_LENGTH} characters."
 
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
-        return None, "URL contains invalid control or newline characters."
+    scheme_match = _SCHEME_WITH_SLASHES_RE.match(cleaned)
+    if scheme_match is None:
+        if _KNOWN_OTHER_SCHEME_RE.match(cleaned) or cleaned.lower().startswith(("http:/", "https:/", "://")):
+            return None, "Unsupported or malformed URL scheme. Only http:// and https:// URLs are supported."
+        return None, "Please enter a complete URL starting with http:// or https://."
+
+    scheme = scheme_match.group(1).lower()
+    if scheme not in ALLOWED_SCHEMES:
+        return None, f"Unsupported scheme '{scheme}://'. Only http:// and https:// URLs are supported."
+
+    after_scheme = scheme_match.group(2)
+    authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+    if "\\" in authority:
+        return None, "URL contains an invalid backslash in the hostname."
+    if not authority:
+        return None, "URL is missing a hostname."
+
+    if "@" in authority:
+        userinfo, _, hostport = authority.rpartition("@")
+        if "@" in userinfo or not hostport:
+            return None, "URL contains a malformed authority or missing hostname."
+    else:
+        hostport = authority
+
+    host_error = _validate_hostport(hostport)
+    if host_error is not None:
+        return None, host_error
+
+    try:
+        parsed = urlsplit(cleaned)
+        parsed_host = parsed.hostname
+        _ = parsed.port
+    except ValueError:
+        return None, "URL has a malformed host or port."
+
+    if parsed.scheme.lower() not in ALLOWED_SCHEMES or not parsed_host:
+        return None, "URL must use http:// or https:// with a valid hostname."
 
     return cleaned, None
 
@@ -321,22 +447,26 @@ def build_explanation(feature_map: dict[str, int], predicted_label: str) -> list
     if feature_map["has_https"] == 1:
         notes.append("Scheme is HTTPS (has_https = 1).")
     else:
-        notes.append("Scheme is not HTTPS (has_https = 0).")
+        notes.append("Scheme is HTTP, not HTTPS (has_https = 0).")
 
     if feature_map["has_ip_address"] == 1:
         notes.append("Host parses as an IP address (has_ip_address = 1).")
+    else:
+        notes.append("Host is a domain name, not an IP literal (has_ip_address = 0).")
 
     if feature_map["has_url_shortener"] == 1:
         notes.append("Hostname matches a configured URL shortener (has_url_shortener = 1).")
 
     if feature_map["has_suspicious_keyword"] == 1:
-        notes.append("Lowercased URL contains a configured keyword such as login, verify, secure, or account (has_suspicious_keyword = 1).")
+        notes.append("Lowercased URL matches a configured keyword such as login, verify, secure, or account (has_suspicious_keyword = 1).")
+    else:
+        notes.append("No configured keyword matched in URL text (has_suspicious_keyword = 0).")
 
     if feature_map["has_port"] == 1:
         notes.append("Explicit port number is present (has_port = 1).")
 
-    if feature_map["has_ip_address"] == 0 and feature_map["subdomain_count"] > 0:
-        notes.append(f"Subdomain levels beyond root domain: {feature_map['subdomain_count']}.")
+    if feature_map["has_ip_address"] == 0:
+        notes.append(f"Subdomain labels beyond root domain: {feature_map['subdomain_count']}.")
 
     if feature_map["count_query_parameters"] > 0:
         notes.append(
@@ -345,7 +475,7 @@ def build_explanation(feature_map: dict[str, int], predicted_label: str) -> list
         )
 
     notes.append(
-        f"Character counts: {feature_map['url_length']} total chars "
+        f"Lengths & counts: {feature_map['url_length']} total chars "
         f"(host {feature_map['hostname_length']}, path {feature_map['path_length']}), "
         f"{feature_map['count_dots']} dots, {feature_map['count_slash']} slashes, "
         f"{feature_map['count_digits']} digits, {feature_map['count_letters']} letters, "
@@ -353,6 +483,44 @@ def build_explanation(feature_map: dict[str, int], predicted_label: str) -> list
     )
 
     return notes
+
+
+def build_signal_highlights(feature_map: dict[str, int]) -> list[dict[str, str]]:
+    """Build a concise, strictly factual subset of extracted URL inputs for display."""
+    return [
+        {
+            "label": "Scheme",
+            "value": "HTTPS (has_https = 1)" if feature_map["has_https"] == 1 else "HTTP (has_https = 0)",
+        },
+        {
+            "label": "IP address host",
+            "value": f"Yes (has_ip_address = 1)" if feature_map["has_ip_address"] == 1 else "No (has_ip_address = 0)",
+        },
+        {
+            "label": "Subdomain count",
+            "value": str(feature_map["subdomain_count"]),
+        },
+        {
+            "label": "Explicit port",
+            "value": "Yes (has_port = 1)" if feature_map["has_port"] == 1 else "No (has_port = 0)",
+        },
+        {
+            "label": "Configured keyword",
+            "value": "Matched (has_suspicious_keyword = 1)" if feature_map["has_suspicious_keyword"] == 1 else "None matched (has_suspicious_keyword = 0)",
+        },
+        {
+            "label": "Configured shortener host",
+            "value": "Yes (has_url_shortener = 1)" if feature_map["has_url_shortener"] == 1 else "No (has_url_shortener = 0)",
+        },
+        {
+            "label": "URL / host / path length",
+            "value": f"{feature_map['url_length']} / {feature_map['hostname_length']} / {feature_map['path_length']} chars",
+        },
+        {
+            "label": "Query parameters",
+            "value": f"{feature_map['count_query_parameters']} (query_length = {feature_map['query_length']})",
+        },
+    ]
 
 
 def _predict_url(
@@ -391,6 +559,7 @@ def _predict_url(
         "is_phishing": predicted_class == artifacts.positive_class,
         "probabilities": probabilities,
         "explanation": build_explanation(feature_map, prediction_title),
+        "signal_highlights": build_signal_highlights(feature_map),
         "features": feature_map,
         "disclaimer": SAFETY_DISCLAIMER,
     }
@@ -433,58 +602,43 @@ def create_app(
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
-    @app.route("/", methods=["GET", "POST"])
-    def index() -> tuple[str, int] | str:
-        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
-        submitted_url = ""
-        selected_model = default_model_key
-        error_message: str | None = None
-        status_code = 200
+    def _execute_scan(
+        current_artifacts: LoadedArtifacts,
+        submitted_url: str,
+        selected_model: str,
+    ) -> tuple[dict[str, Any] | None, str | None, int]:
+        """Validate model/URL syntax before running model prediction."""
+        if not current_artifacts.is_ready:
+            return (
+                None,
+                "No trained models are currently available. Please run train_models.py first.",
+                503,
+            )
+        if selected_model not in current_artifacts.models:
+            return None, f"Selected model '{selected_model}' is not available.", 400
 
-        if request.method == "POST":
-            submitted_url = request.form.get("url", "")
-            selected_model = request.form.get("model", default_model_key)
+        cleaned_url, validation_error = validate_url_input(submitted_url)
+        if validation_error or cleaned_url is None:
+            return None, validation_error, 400
 
-            if not current_artifacts.is_ready:
-                error_message = (
-                    "No trained models are currently available. "
-                    "Please run train_models.py first."
-                )
-                status_code = 503
-            elif selected_model not in current_artifacts.models:
-                error_message = f"Selected model '{selected_model}' is not available."
-                status_code = 400
-            else:
-                cleaned_url, validation_error = validate_url_input(submitted_url)
-                if validation_error or cleaned_url is None:
-                    error_message = validation_error
-                    status_code = 400
-                else:
-                    try:
-                        result = _predict_url(
-                            current_artifacts, cleaned_url, selected_model
-                        )
-                    except Exception:  # noqa: BLE001
-                        error_message = (
-                            "Prediction failed for the selected model. Please try again."
-                        )
-                        status_code = 500
-                    else:
-                        session["last_scan"] = {
-                            "url": cleaned_url,
-                            "model": selected_model,
-                        }
-                        return (
-                            render_template(
-                                "analysis.html",
-                                active_page="analysis",
-                                artifacts=current_artifacts,
-                                result=result,
-                                disclaimer=SAFETY_DISCLAIMER,
-                            ),
-                            200,
-                        )
+        try:
+            result = _predict_url(current_artifacts, cleaned_url, selected_model)
+        except Exception:  # noqa: BLE001
+            return None, "Prediction failed for the selected model. Please try again.", 500
 
+        session["last_scan"] = {
+            "url": cleaned_url,
+            "model": selected_model,
+        }
+        return result, None, 200
+
+    def _render_scanner(
+        current_artifacts: LoadedArtifacts,
+        submitted_url: str = "",
+        selected_model: str = default_model_key,
+        error_message: str | None = None,
+        status_code: int = 200,
+    ) -> tuple[str, int]:
         return (
             render_template(
                 "scanner.html",
@@ -498,9 +652,83 @@ def create_app(
             status_code,
         )
 
-    @app.get("/analysis")
+    @app.route("/", methods=["GET", "POST"])
+    def index() -> tuple[str, int] | str:
+        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
+        if request.method == "POST":
+            submitted_url = request.form.get("url", "")
+            selected_model = request.form.get("model", default_model_key)
+            result, error_message, status_code = _execute_scan(
+                current_artifacts, submitted_url, selected_model
+            )
+            if result is not None:
+                return (
+                    render_template(
+                        "analysis.html",
+                        active_page="analysis",
+                        artifacts=current_artifacts,
+                        result=result,
+                        disclaimer=SAFETY_DISCLAIMER,
+                    ),
+                    200,
+                )
+            return _render_scanner(
+                current_artifacts,
+                submitted_url=submitted_url,
+                selected_model=selected_model,
+                error_message=error_message,
+                status_code=status_code,
+            )
+
+        return _render_scanner(current_artifacts)
+
+    @app.route("/analysis", methods=["GET", "POST"])
     def analysis() -> Any:
         current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
+
+        if request.method == "POST":
+            wants_json = request.is_json or (
+                "application/json" in request.headers.get("Accept", "")
+            )
+            if request.is_json:
+                payload = request.get_json(silent=True)
+                if not isinstance(payload, dict):
+                    return jsonify({"error": "Request body must be a JSON object."}), 400
+                submitted_url = payload.get("url", "")
+                if not isinstance(submitted_url, str):
+                    return jsonify({"error": "Field 'url' must be a string."}), 400
+                selected_model = str(payload.get("model", default_model_key))
+            else:
+                submitted_url = request.form.get("url", "")
+                selected_model = request.form.get("model", default_model_key)
+
+            result, error_message, status_code = _execute_scan(
+                current_artifacts, submitted_url, selected_model
+            )
+            if result is None:
+                if wants_json:
+                    return jsonify({"error": error_message}), status_code
+                return _render_scanner(
+                    current_artifacts,
+                    submitted_url=submitted_url,
+                    selected_model=selected_model,
+                    error_message=error_message,
+                    status_code=status_code,
+                )
+
+            if wants_json:
+                return jsonify(result), 200
+            return (
+                render_template(
+                    "analysis.html",
+                    active_page="analysis",
+                    artifacts=current_artifacts,
+                    result=result,
+                    disclaimer=SAFETY_DISCLAIMER,
+                ),
+                200,
+            )
+
         saved = session.get("last_scan")
         if (
             not current_artifacts.is_ready
@@ -510,8 +738,14 @@ def create_app(
         ):
             return redirect(url_for("index"))
 
+        cleaned_saved_url, validation_error = validate_url_input(saved["url"])
+        if validation_error or cleaned_saved_url is None:
+            return redirect(url_for("index"))
+
         try:
-            result = _predict_url(current_artifacts, saved["url"], saved["model"])
+            result = _predict_url(
+                current_artifacts, cleaned_saved_url, saved["model"]
+            )
         except Exception:  # noqa: BLE001
             return redirect(url_for("index"))
 

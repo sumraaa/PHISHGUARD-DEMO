@@ -39,7 +39,7 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         self.assertNotIn("What Makes It Different", html)
 
         # Plain-language Scanner controls and retention/Clear hooks
-        self.assertIn("Paste a link to check", html)
+        self.assertIn("Paste an HTTP or HTTPS link to check", html)
         self.assertIn('id="clear-btn"', html)
         self.assertIn("scanner.js", html)
         self.assertIn("Decision Tree", html)
@@ -70,15 +70,18 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
 
             self.assertIn("Likely phishing", html)
             self.assertIn(display_name, html)
-            self.assertIn("Phishing probability", html)
-            self.assertIn("Legitimate probability", html)
+            self.assertIn("Model output probabilities", html)
+            self.assertIn("Phishing model output", html)
+            self.assertIn("Legitimate model output", html)
+            self.assertIn("URL signals the model used", html)
             self.assertIn("What the model looked at (22 URL-only features)", html)
             self.assertIn("Check another URL", html)
+            self.assertIn('id="analysis-model-select"', html)
             self.assertIn('href="/"', html)
             self.assertIn('href="/research"', html)
 
             # URL rendered as plain text, never inside an anchor tag
-            self.assertIn(f'<code class="url-readout">{target_url}</code>', html)
+            self.assertIn(f'<code id="submitted-url-text" class="url-readout">{target_url}</code>', html)
             self.assertNotIn(f'href="{target_url}"', html)
             self.assertNotIn("REAL-TIME URL ANALYSIS", html)
 
@@ -91,6 +94,104 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         self.assertEqual(saved_resp.status_code, 200)
         self.assertIn("Likely phishing", saved_resp.get_data(as_text=True))
 
+    def test_all_three_models_on_valid_sample_and_model_switching(self) -> None:
+        sample_url = "https://www.python.org"
+        flow_client = self.app.test_client()
+
+        first = flow_client.post("/", data={"url": sample_url, "model": "decision_tree"})
+        self.assertEqual(first.status_code, 200)
+        first_html = first.get_data(as_text=True)
+        self.assertIn("Decision Tree", first_html)
+        self.assertIn("Likely legitimate", first_html)
+        self.assertIn("inputs the model considered", first_html)
+        self.assertIn("does not prove a destination is safe or unsafe", first_html)
+        self.assertIn("analysis.js", first_html)
+
+        # Switch models in-place on /analysis via JSON (fetch flow) and verify probabilities update
+        dt_json = flow_client.post(
+            "/analysis",
+            json={"url": sample_url, "model": "decision_tree"},
+        ).get_json()
+        rf_resp = flow_client.post(
+            "/analysis",
+            json={"url": sample_url, "model": "random_forest"},
+        )
+        self.assertEqual(rf_resp.status_code, 200)
+        rf_json = rf_resp.get_json()
+        self.assertEqual(rf_json["url"], sample_url)
+        self.assertEqual(rf_json["model_key"], "random_forest")
+        self.assertEqual(rf_json["model_name"], "Random Forest")
+        self.assertNotEqual(
+            rf_json["probabilities"]["phishing"],
+            dt_json["probabilities"]["phishing"],
+        )
+
+        # Reloading GET /analysis reflects switched model
+        after_rf = flow_client.get("/analysis")
+        self.assertEqual(after_rf.status_code, 200)
+        self.assertIn("URL check result · Random Forest", after_rf.get_data(as_text=True))
+
+        # Switch via HTML form fallback to XGBoost
+        xgb_html_resp = flow_client.post(
+            "/analysis",
+            data={"url": sample_url, "model": "xgboost"},
+        )
+        self.assertEqual(xgb_html_resp.status_code, 200)
+        xgb_html = xgb_html_resp.get_data(as_text=True)
+        self.assertIn("URL check result · XGBoost", xgb_html)
+        self.assertIn(f'<code id="submitted-url-text" class="url-readout">{sample_url}</code>', xgb_html)
+
+    def test_invalid_urls_never_invoke_prediction_and_preserve_input(self) -> None:
+        invalid_urls = [
+            "",
+            "   ",
+            "example.com",
+            "www.python.org/doc",
+            "//example.com/path",
+            "ftp://example.com/file",
+            "javascript:alert(1)",
+            "data:text/plain,hello",
+            "http:/example.com",
+            "https://",
+            "https:///path",
+            "https://:8080/path",
+            "https://user@/path",
+            "https://example.com/has space",
+            "https://example.com\npath",
+            "https://example.com:abc/path",
+            "https://example.com:99999/path",
+            "https://example.com:0/path",
+            "https://example.com:/path",
+            "http://[::1/bad",
+            "http://999.1.1.1/login",
+            "http://192.168.1/login",
+            "https://bad..example.com",
+            "https://-bad.example.com",
+            "https://bad$host.example.com",
+        ]
+
+        with patch("app._predict_url") as mock_predict:
+            for bad_url in invalid_urls:
+                resp = self.client.post("/", data={"url": bad_url, "model": "xgboost"})
+                self.assertEqual(resp.status_code, 400, f"Expected 400 for {bad_url!r}")
+                html = resp.get_data(as_text=True)
+                self.assertIn('id="url-error"', html)
+                if "\n" not in bad_url:
+                    from html import escape
+                    self.assertIn(f'value="{escape(bad_url, quote=True)}"', html)
+
+                api_resp = self.client.post(
+                    "/api/predict", json={"url": bad_url, "model": "xgboost"}
+                )
+                self.assertEqual(api_resp.status_code, 400, f"Expected API 400 for {bad_url!r}")
+
+                analysis_resp = self.client.post(
+                    "/analysis", json={"url": bad_url, "model": "xgboost"}
+                )
+                self.assertEqual(analysis_resp.status_code, 400, f"Expected /analysis 400 for {bad_url!r}")
+
+            mock_predict.assert_not_called()
+
     def test_probability_omitted_when_backend_omits_predict_proba(self) -> None:
         temp_app = create_app(models_dir="outputs/models")
         temp_app.config["ARTIFACTS"].models["stub_model"] = _PredictOnlyStub()
@@ -102,8 +203,9 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         html = resp.get_data(as_text=True)
         self.assertIn("Likely phishing", html)
         self.assertIn("Stub Classifier", html)
-        self.assertNotIn("Phishing probability", html)
-        self.assertNotIn("Legitimate probability", html)
+        self.assertIn("did not return class probability estimates", html)
+        self.assertIn('id="prob-visual-container" hidden', html)
+        self.assertNotIn("0.00%", html)
 
     def test_failure_cases_preserve_raw_input_and_show_error(self) -> None:
         # Empty input
@@ -124,6 +226,11 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         )
         self.assertEqual(ctrl_resp.status_code, 400)
         self.assertIn("control or newline", ctrl_resp.get_data(as_text=True))
+
+        # Wait: check Scanner landing HTML wording
+        # Ensure Scanner returns expected controls
+        get_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Paste an HTTP or HTTPS link to check", get_html)
 
         # Over-length URL preserves input
         over_url = "https://example.com/" + ("a" * 4100)

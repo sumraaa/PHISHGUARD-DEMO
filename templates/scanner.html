@@ -1,14 +1,18 @@
 {% extends "base.html" %}
 
 {% block title %}Scanner — PHISHGUARD{% endblock %}
-{% block main_class %}reading-shell{% endblock %}
+{% block main_class %}reading-shell scanner-shell{% endblock %}
 
 {% block content %}
-<section class="card" aria-labelledby="scan-heading">
-  <h1 id="scan-heading" class="page-title">Check a link</h1>
-  <p class="lead">
-    Reads the URL text only and never opens or visits the link.
-  </p>
+<section class="card scanner-card" aria-labelledby="scan-heading">
+  <div class="scanner-header">
+    <p class="scanner-eyebrow">URL-only lexical check</p>
+    <h1 id="scan-heading" class="page-title">Check a link</h1>
+    <p class="lead">
+      Reads the URL text only and never visits, resolves, or opens the link. Accepts
+      <code>http://</code> and <code>https://</code> URLs with a valid hostname.
+    </p>
+  </div>
 
   <form
     id="scanner-form"
@@ -19,7 +23,7 @@
     novalidate
   >
     <div class="field">
-      <label for="url-input">Paste a link to check</label>
+      <label for="url-input">Paste an HTTP or HTTPS link to check</label>
       <div class="url-input-row">
         <input
           id="url-input"
@@ -65,11 +69,15 @@
       <button
         type="submit"
         id="analyze-btn"
-        class="btn btn-primary"
+        class="btn btn-primary scanner-submit"
         {% if not artifacts.is_ready %}disabled{% endif %}
       >Analyze</button>
     </div>
   </form>
+
+  <p class="scanner-syntax-note">
+    URL validation checks syntax only and does not confirm whether a website exists or is safe.
+  </p>
 
   <div class="examples-row" aria-label="Example links">
     <span class="examples-label">Try an example:</span>

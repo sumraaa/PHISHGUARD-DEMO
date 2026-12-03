@@ -25,9 +25,10 @@ URL-only phishing website detection prototype using Decision Tree, Random Forest
 │   ├── analysis.html          # Submitted URL analysis view (POST /, GET /analysis)
 │   └── research.html          # Held-out test analytics & methodology (GET /research)
 ├── static/
-│   ├── scanner.js             # Tab-scoped sessionStorage URL/model persistence & Clear button handling
-│   ├── dashboard.js           # Interactive SVG charts loaded from /api/results
-│   └── style.css              # Design tokens, light/dark color-scheme support & responsive UI styling
+│   ├── analysis.js          # In-page model switching & probability SVG updates on Analysis
+│   ├── scanner.js           # Client-side URL validation, tab-scoped persistence & Clear handling
+│   ├── dashboard.js         # Interactive SVG charts loaded from /api/results
+│   └── style.css            # Design tokens, light/dark color-scheme support & responsive UI styling
 ├── tests/
 │   ├── test_app.py            # Flask UI, API, and missing-artifact tests
 │   ├── test_data.py           # Label mapping & CSV deduplication tests
@@ -109,4 +110,4 @@ Open `http://127.0.0.1:5000` in a browser.
   - **Decision Tree:** Accuracy `0.995794`, Precision `0.999248`, Recall `0.990897`, F1 `0.995055`, FPR `0.000556`, ROC-AUC `0.997058` (`TN=26955, FP=15, FN=183, TP=19921`)
   - **Random Forest:** Accuracy `0.995581`, Precision `0.998497`, Recall `0.991146`, F1 `0.994808`, FPR `0.001112`, ROC-AUC `0.996978` (`TN=26940, FP=30, FN=178, TP=19926`)
   - **XGBoost:** Accuracy `0.995879`, Precision `0.998997`, Recall `0.991345`, F1 `0.995157`, FPR `0.000742`, ROC-AUC `0.997830` (`TN=26950, FP=20, FN=174, TP=19930`)
-- **Automated test suite:** `28/28` tests passing via `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+- **Automated test suite:** `30/30` tests passing via `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
