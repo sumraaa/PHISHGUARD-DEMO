@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}Scanner — PHISHGUARD{% endblock %}
+
+{% block content %}
+{% if error_message %}
+<section class="alert alert-error" role="alert">
+  <strong>Input Error:</strong> {{ error_message }}
+</section>
+{% endif %}
+
+<section class="card scanner-focus-card" aria-labelledby="scan-heading">
+  <div class="card-head">
+    <h1 id="scan-heading">URL Lexical Scanner</h1>
+    <p class="card-subtitle">
+      Check a URL string using 22 static lexical and structural features. Submitted URLs are never visited, resolved, or fetched.
+    </p>
+  </div>
+
+  <form method="post" action="{{ url_for('index') }}" class="scan-form" novalidate>
+    <div class="field">
+      <label for="url-input">URL String</label>
+      <input
+        id="url-input"
+        name="url"
+        type="text"
+        value="{{ submitted_url }}"
+        placeholder="https://example.com/account/login"
+        autocomplete="off"
+        spellcheck="false"
+        {% if not artifacts.is_ready %}disabled{% endif %}
+        required
+      >
+    </div>
+
+    <div class="scanner-actions-row">
+      <div class="field model-field">
+        <label for="model-select">Classifier Model</label>
+        <select
+          id="model-select"
+          name="model"
+          {% if not artifacts.is_ready %}disabled{% endif %}
+        >
+          {% for key, label in artifacts.model_labels.items() %}
+          <option value="{{ key }}" {% if key == selected_model %}selected{% endif %}>
+            {{ label }}
+          </option>
+          {% else %}
+          <option value="">No models loaded</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field submit-field">
+        <button
+          type="submit"
+          class="btn-analyze"
+          {% if not artifacts.is_ready %}disabled{% endif %}
+        >
+          Analyze URL
+        </button>
+      </div>
+    </div>
+  </form>
+
+  <div class="examples-row" aria-label="Illustrative test strings">
+    <span class="examples-label">Illustrative test strings (fills input only):</span>
+    <button type="button" class="example-btn" data-example-url="https://www.python.org">https://www.python.org</button>
+    <button type="button" class="example-btn" data-example-url="http://192.168.1.50/login/verify?account=1">http://192.168.1.50/login/verify?account=1</button>
+    <button type="button" class="example-btn" data-example-url="https://bit.ly/example-demo">https://bit.ly/example-demo</button>
+  </div>
+
+  <div class="scanner-footnote">
+    <span>Looking for model evaluation metrics?</span>
+    <a href="{{ url_for('dashboard') }}">Open the Held-Out Test Model Dashboard</a>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+{% endblock %}

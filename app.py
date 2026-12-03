@@ -8,13 +8,23 @@ from __future__ import annotations
 
 import csv
 import json
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
-from flask import Flask, jsonify, render_template, request, send_from_directory
+from flask import (
+    Flask,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 
 from phishguard.features import FEATURE_NAMES, extract_url_features
 
@@ -391,6 +401,7 @@ def create_app(
 ) -> Flask:
     """Create and configure the PHISHGUARD Flask application."""
     app = Flask(__name__)
+    app.secret_key = secrets.token_hex(32)
     resolved_models_dir = Path(models_dir)
     resolved_outputs_dir = (
         Path(outputs_dir) if outputs_dir is not None else resolved_models_dir.parent
@@ -407,15 +418,19 @@ def create_app(
         else next(iter(artifacts.models), "")
     )
 
+    def _has_last_scan() -> bool:
+        saved = session.get("last_scan")
+        return (
+            isinstance(saved, dict)
+            and isinstance(saved.get("url"), str)
+            and saved.get("model") in app.config["ARTIFACTS"].models
+        )
+
     @app.route("/", methods=["GET", "POST"])
     def index() -> tuple[str, int] | str:
         current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
-        current_research = load_research_results(
-            app.config["OUTPUTS_DIR"], current_artifacts
-        )
         submitted_url = ""
         selected_model = default_model_key
-        result: dict[str, Any] | None = None
         error_message: str | None = None
         status_code = 200
 
@@ -438,21 +453,88 @@ def create_app(
                     error_message = validation_error
                     status_code = 400
                 else:
-                    submitted_url = cleaned_url
                     result = _predict_url(current_artifacts, cleaned_url, selected_model)
+                    session["last_scan"] = {
+                        "url": cleaned_url,
+                        "model": selected_model,
+                    }
+                    return (
+                        render_template(
+                            "analysis.html",
+                            active_page="analysis",
+                            has_analysis=True,
+                            artifacts=current_artifacts,
+                            result=result,
+                            disclaimer=SAFETY_DISCLAIMER,
+                        ),
+                        200,
+                    )
 
         return (
             render_template(
-                "index.html",
+                "scanner.html",
+                active_page="scanner",
+                has_analysis=_has_last_scan(),
                 artifacts=current_artifacts,
-                research=current_research,
                 submitted_url=submitted_url,
                 selected_model=selected_model,
-                result=result,
                 error_message=error_message,
                 disclaimer=SAFETY_DISCLAIMER,
             ),
             status_code,
+        )
+
+    @app.get("/analysis")
+    def analysis() -> Any:
+        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
+        saved = session.get("last_scan")
+        if (
+            not current_artifacts.is_ready
+            or not isinstance(saved, dict)
+            or not isinstance(saved.get("url"), str)
+            or saved.get("model") not in current_artifacts.models
+        ):
+            return redirect(url_for("index"))
+
+        result = _predict_url(current_artifacts, saved["url"], saved["model"])
+        return render_template(
+            "analysis.html",
+            active_page="analysis",
+            has_analysis=True,
+            artifacts=current_artifacts,
+            result=result,
+            disclaimer=SAFETY_DISCLAIMER,
+        )
+
+    @app.get("/reset")
+    def reset_scan() -> Any:
+        session.pop("last_scan", None)
+        return redirect(url_for("index"))
+
+    @app.get("/dashboard")
+    def dashboard() -> str:
+        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
+        current_research = load_research_results(
+            app.config["OUTPUTS_DIR"], current_artifacts
+        )
+        return render_template(
+            "dashboard.html",
+            active_page="dashboard",
+            has_analysis=_has_last_scan(),
+            artifacts=current_artifacts,
+            research=current_research,
+            disclaimer=SAFETY_DISCLAIMER,
+        )
+
+    @app.get("/different")
+    def different() -> str:
+        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
+        return render_template(
+            "different.html",
+            active_page="different",
+            has_analysis=_has_last_scan(),
+            artifacts=current_artifacts,
+            disclaimer=SAFETY_DISCLAIMER,
         )
 
     @app.get("/api/results")

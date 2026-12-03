@@ -89,6 +89,12 @@ code {
   display: flex;
   align-items: center;
   gap: 12px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.brand:hover {
+  text-decoration: none;
 }
 
 .brand-mark {
@@ -212,16 +218,91 @@ code {
   color: var(--warn);
 }
 
-/* Scanner form */
-.scan-form {
-  margin-top: 16px;
+/* Scanner landing card */
+.scanner-focus-card {
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
-.form-grid {
+.scan-form {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scanner-actions-row {
   display: grid;
-  grid-template-columns: 1fr 200px auto;
+  grid-template-columns: 240px auto;
   gap: 12px;
   align-items: end;
+}
+
+.scanner-footnote {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.features-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.features-section h2 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.analysis-actions {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.btn-link:hover {
+  text-decoration: none;
+  color: #ffffff;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.btn-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
 }
 
 .field {
@@ -1047,9 +1128,10 @@ code {
   padding: 16px;
 }
 
+.diff-item h2,
 .diff-item h3 {
   margin: 0 0 6px;
-  font-size: 0.92rem;
+  font-size: 0.96rem;
 }
 
 .diff-item p {
@@ -1088,7 +1170,7 @@ code {
     scroll-margin-top: 168px;
   }
 
-  .form-grid,
+  .scanner-actions-row,
   .prob-grid,
   .fi-grid,
   .diff-grid {
@@ -1100,7 +1182,8 @@ code {
     align-items: stretch;
   }
 
-  .btn-analyze {
+  .btn-analyze,
+  .btn-secondary {
     width: 100%;
   }
 

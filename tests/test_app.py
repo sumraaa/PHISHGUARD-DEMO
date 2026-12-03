@@ -16,26 +16,33 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         cls.app = create_app(models_dir="outputs/models")
         cls.client = cls.app.test_client()
 
-    def test_get_index_renders_models_and_disclaimer(self) -> None:
-        resp = self.client.get("/")
+    def test_get_index_renders_scanner_and_navigation(self) -> None:
+        fresh_client = self.app.test_client()
+        resp = fresh_client.get("/")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("PHISHGUARD", html)
+        self.assertIn("URL Lexical Scanner", html)
         self.assertIn("Decision Tree", html)
         self.assertIn("Random Forest", html)
         self.assertIn("XGBoost", html)
-        self.assertIn("Analysis", html)
-        self.assertIn("Statistical Analysis", html)
+        self.assertIn("Scanner", html)
+        self.assertIn("Model Dashboard", html)
         self.assertIn("What Makes It Different", html)
-        self.assertIn("Held-Out Test Statistical Analysis", html)
+        self.assertNotIn(">URL Analysis<", html)
+        self.assertNotIn('id="analytics-grid"', html)
         self.assertNotIn("How It Works", html)
         self.assertNotIn("How the Models Were Trained", html)
-        self.assertIn("dashboard.js", html)
         self.assertIn("not a guarantee of safety", html)
 
-    def test_post_form_prediction_probabilities_and_explanation(self) -> None:
+    def test_post_form_analysis_and_check_another_url_flow(self) -> None:
+        flow_client = self.app.test_client()
+        # Direct /analysis without a scan redirects cleanly to scanner
+        no_scan = flow_client.get("/analysis")
+        self.assertEqual(no_scan.status_code, 302)
+
         for model_key in ("decision_tree", "random_forest", "xgboost"):
-            resp = self.client.post(
+            resp = flow_client.post(
                 "/",
                 data={
                     "url": "http://192.168.1.50/login/verify?account=1",
@@ -49,10 +56,37 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             self.assertIn("Legitimate (Class 0)", html)
             self.assertIn("URL-Derived Signals", html)
             self.assertIn("Hostname is an IP address", html)
-            self.assertLess(
-                html.index("Real-Time URL Analysis"),
-                html.index("Held-Out Test Statistical Analysis"),
-            )
+            self.assertIn("Check another URL", html)
+            self.assertIn(">URL Analysis<", html)
+            self.assertNotIn("Held-Out Test Model Dashboard", html)
+
+        # Revisiting /analysis renders the latest scan from session
+        saved_resp = flow_client.get("/analysis")
+        self.assertEqual(saved_resp.status_code, 200)
+        self.assertIn("Real-Time URL Analysis", saved_resp.get_data(as_text=True))
+
+        # Check another URL (/reset) clears session and hides URL Analysis tab
+        reset_resp = flow_client.get("/reset", follow_redirects=True)
+        self.assertEqual(reset_resp.status_code, 200)
+        reset_html = reset_resp.get_data(as_text=True)
+        self.assertIn("URL Lexical Scanner", reset_html)
+        self.assertNotIn(">URL Analysis<", reset_html)
+
+    def test_dashboard_and_different_pages(self) -> None:
+        dash_resp = self.client.get("/dashboard")
+        self.assertEqual(dash_resp.status_code, 200)
+        dash_html = dash_resp.get_data(as_text=True)
+        self.assertIn("Held-Out Test Model Dashboard", dash_html)
+        self.assertIn("held-out test-set results", dash_html)
+        self.assertIn("dashboard.js", dash_html)
+
+        diff_resp = self.client.get("/different")
+        self.assertEqual(diff_resp.status_code, 200)
+        diff_html = diff_resp.get_data(as_text=True)
+        self.assertIn("What Makes It Different", diff_html)
+        self.assertIn("Zero Network Exposure", diff_html)
+        self.assertNotIn("How It Works", diff_html)
+        self.assertNotIn("How the Models Were Trained", diff_html)
 
     def test_outputs_plot_route_allowlist(self) -> None:
         ok_resp = self.client.get("/outputs/confusion_matrix_xgboost.png")
@@ -128,7 +162,10 @@ class TestFlaskAppMissingOrInvalidArtifacts(unittest.TestCase):
             self.assertEqual(get_resp.status_code, 200)
             html = get_resp.get_data(as_text=True)
             self.assertIn("Model metadata not found", html)
-            self.assertIn("Results not generated yet", html)
+
+            dash_resp = client.get("/dashboard")
+            self.assertEqual(dash_resp.status_code, 200)
+            self.assertIn("Results not generated yet", dash_resp.get_data(as_text=True))
 
             post_resp = client.post("/", data={"url": "https://example.com", "model": "xgboost"})
             self.assertEqual(post_resp.status_code, 503)

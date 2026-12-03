@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}What Makes It Different — PHISHGUARD{% endblock %}
+
+{% block content %}
+<section class="card" aria-labelledby="different-heading">
+  <div class="card-head">
+    <h1 id="different-heading">What Makes It Different</h1>
+    <p class="card-subtitle">Implementation properties enforced directly by the PHISHGUARD codebase</p>
+  </div>
+
+  <div class="diff-grid">
+    <article class="diff-item">
+      <h2>Zero Network Exposure</h2>
+      <p>
+        Submitted URLs are parsed strictly as text strings via <code>phishguard/features.py</code>. The server never visits, resolves DNS, or fetches remote pages.
+      </p>
+    </article>
+
+    <article class="diff-item">
+      <h2>Shared 22-Feature Pipeline</h2>
+      <p>
+        Both training and Flask inference invoke the exact same 22 URL-only feature extractor and validate saved <code>metadata.json</code> feature ordering, ignoring precomputed HTML columns.
+      </p>
+    </article>
+
+    <article class="diff-item">
+      <h2>Explicit Error Tradeoffs</h2>
+      <p>
+        Compares Decision Tree, Random Forest, and XGBoost on held-out metrics with explicit false-positive rates, confusion counts, and uncalibrated probability disclaimers.
+      </p>
+    </article>
+  </div>
+
+  <div class="analysis-actions">
+    <a href="{{ url_for('index') }}" class="btn-analyze btn-link">Go to Scanner</a>
+    <a href="{{ url_for('dashboard') }}" class="btn-secondary">Open Model Dashboard</a>
+  </div>
+</section>
+{% endblock %}

@@ -66,7 +66,7 @@
 
     let top = tRect.top - cRect.top - tipRect.height - 8;
     if (top < 4) {
-      top = tRect.bottom - cRect.top + 8;
+      top = 6;
     }
 
     tooltipEl.style.left = left + "px";
@@ -692,18 +692,6 @@
     renderExactMetricsTable(data);
   }
 
-  function setActiveNav(targetId) {
-    document.querySelectorAll(".nav-link[data-nav-target]").forEach((link) => {
-      const isMatch = link.getAttribute("data-nav-target") === targetId;
-      link.classList.toggle("is-active", isMatch);
-      if (isMatch) {
-        link.setAttribute("aria-current", "location");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    });
-  }
-
   function wireControls() {
     document.querySelectorAll("[data-example-url]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -715,32 +703,6 @@
         }
       });
     });
-
-    document.querySelectorAll(".nav-link[data-nav-target]").forEach((link) => {
-      link.addEventListener("click", () => {
-        const target = link.getAttribute("data-nav-target");
-        if (target) setActiveNav(target);
-      });
-    });
-
-    const sectionIds = ["scan", "results", "different"];
-    if ("IntersectionObserver" in window) {
-      const observer = new IntersectionObserver(
-        (entries) => {
-          const visible = entries
-            .filter((e) => e.isIntersecting)
-            .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-          if (visible.length > 0 && visible[0].target.id) {
-            setActiveNav(visible[0].target.id);
-          }
-        },
-        { rootMargin: "-20% 0px -55% 0px", threshold: [0.1, 0.35] }
-      );
-      sectionIds.forEach((id) => {
-        const sec = document.getElementById(id);
-        if (sec) observer.observe(sec);
-      });
-    }
 
     document.querySelectorAll("[data-metric-btn]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -811,6 +773,8 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     wireControls();
-    loadResultsFromApi();
+    if (document.getElementById("results")) {
+      loadResultsFromApi();
+    }
   });
 })();
