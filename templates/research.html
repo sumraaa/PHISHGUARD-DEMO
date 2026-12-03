@@ -15,9 +15,11 @@
     Held-out test results from a stratified random 80:20 split of the PhiUSIIL dataset. Not live threat intelligence. Domain-grouped and time-based testing has not been done.
     {% endif %}
   </p>
+  {% if research.has_comparison and research.summary_stats.comparison_lead_note %}
   <p class="research-summary-note">
-    XGBoost leads accuracy, F1-score, and ROC-AUC. Decision Tree has the highest precision and lowest false-positive rate. Overall differences across the three models are very small.
+    {{ research.summary_stats.comparison_lead_note }}
   </p>
+  {% endif %}
 </section>
 
 <nav class="toc-nav" aria-label="On this page">

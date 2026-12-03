@@ -164,12 +164,21 @@ def load_research_results(
 
     summary_stats: dict[str, Any] = {}
     if comparison_rows:
+        best_acc_row = max(comparison_rows, key=lambda r: float(r.get("Accuracy", 0.0)))
         best_f1_row = max(comparison_rows, key=lambda r: float(r.get("F1-score", 0.0)))
         best_auc_row = max(comparison_rows, key=lambda r: float(r.get("ROC-AUC", 0.0)))
+        best_prec_row = max(comparison_rows, key=lambda r: float(r.get("Precision", 0.0)))
         lowest_fpr_row = min(
             comparison_rows, key=lambda r: float(r.get("False Positive Rate", 1.0))
         )
         max_fpr = max(float(r.get("False Positive Rate", 0.0)) for r in comparison_rows)
+        comparison_lead_note = (
+            f"{best_acc_row['Model']} leads held-out accuracy ({float(best_acc_row['Accuracy']) * 100:.2f}%), "
+            f"{best_f1_row['Model']} leads F1-score ({float(best_f1_row['F1-score']) * 100:.2f}%), "
+            f"{best_auc_row['Model']} leads ROC-AUC ({float(best_auc_row['ROC-AUC']):.4f}), and "
+            f"{lowest_fpr_row['Model']} has the lowest false-positive rate ({float(lowest_fpr_row['False Positive Rate']) * 100:.3f}%; precision {float(best_prec_row['Precision']) * 100:.2f}% top). "
+            "Overall differences across the three models are very small."
+        )
         summary_stats = {
             "best_f1_model": best_f1_row["Model"],
             "best_f1_pct": float(best_f1_row["F1-score"]) * 100.0,
@@ -184,6 +193,7 @@ def load_research_results(
                 f"{row['Model']}: {int(row['FP']) + int(row['FN']):,}"
                 for row in comparison_rows
             ),
+            "comparison_lead_note": comparison_lead_note,
         }
 
     return {
@@ -659,8 +669,14 @@ def _predict_url(
 
     estimator = artifacts.models[model_key]
     probabilities: dict[str, float] | None = None
-    if hasattr(estimator, "predict_proba"):
+    if hasattr(estimator, "predict_proba_from_inputs"):
+        probs = estimator.predict_proba_from_inputs(features_array, [url])[0]
+    elif hasattr(estimator, "predict_proba"):
         probs = estimator.predict_proba(features_array)[0]
+    else:
+        probs = None
+
+    if probs is not None:
         classes = list(
             getattr(estimator, "classes_", [artifacts.negative_class, artifacts.positive_class])
         )
@@ -670,7 +686,10 @@ def _predict_url(
             "phishing": prob_by_class.get(artifacts.positive_class, 0.0),
         }
 
-    predicted_class = int(estimator.predict(features_array)[0])
+    if hasattr(estimator, "predict_from_inputs"):
+        predicted_class = int(estimator.predict_from_inputs(features_array, [url])[0])
+    else:
+        predicted_class = int(estimator.predict(features_array)[0])
     raw_label = artifacts.label_mapping.get(
         predicted_class, "phishing" if predicted_class == artifacts.positive_class else "legitimate"
     )

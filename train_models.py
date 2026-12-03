@@ -46,55 +46,68 @@ from phishguard.data import (
     load_url_dataset,
 )
 from phishguard.features import FEATURE_NAMES, extract_features_batch
+from phishguard.modeling import HybridURLClassifier
 
 matplotlib.use("Agg")
 
 
 def _build_models(random_state: int) -> dict[str, dict[str, Any]]:
-    """Construct the three baseline classifiers with documented hyperparameters."""
+    """Construct the three classifiers combining 22 URL features with char n-grams."""
     return {
         "decision_tree": {
             "display_name": "Decision Tree",
-            "estimator": DecisionTreeClassifier(
-                max_depth=12,
-                min_samples_split=4,
-                class_weight="balanced",
-                random_state=random_state,
+            "estimator": HybridURLClassifier(
+                DecisionTreeClassifier(
+                    max_depth=18,
+                    min_samples_split=4,
+                    class_weight="balanced",
+                    random_state=random_state,
+                )
             ),
             "hyperparameters": {
-                "max_depth": 12,
+                "max_depth": 18,
                 "min_samples_split": 4,
                 "class_weight": "balanced",
+                "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+                "hard_https_root_phish_weight": 12.0,
                 "random_state": random_state,
             },
         },
         "random_forest": {
             "display_name": "Random Forest",
-            "estimator": RandomForestClassifier(
-                n_estimators=300,
-                class_weight="balanced_subsample",
-                n_jobs=-1,
-                random_state=random_state,
+            "estimator": HybridURLClassifier(
+                RandomForestClassifier(
+                    n_estimators=200,
+                    max_depth=28,
+                    class_weight="balanced_subsample",
+                    n_jobs=-1,
+                    random_state=random_state,
+                )
             ),
             "hyperparameters": {
-                "n_estimators": 300,
+                "n_estimators": 200,
+                "max_depth": 28,
                 "class_weight": "balanced_subsample",
+                "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+                "hard_https_root_phish_weight": 12.0,
                 "n_jobs": -1,
                 "random_state": random_state,
             },
         },
         "xgboost": {
             "display_name": "XGBoost",
-            "estimator": XGBClassifier(
-                n_estimators=300,
-                max_depth=6,
-                learning_rate=0.05,
-                subsample=0.9,
-                colsample_bytree=0.9,
-                objective="binary:logistic",
-                eval_metric="logloss",
-                n_jobs=-1,
-                random_state=random_state,
+            "estimator": HybridURLClassifier(
+                XGBClassifier(
+                    n_estimators=300,
+                    max_depth=6,
+                    learning_rate=0.05,
+                    subsample=0.9,
+                    colsample_bytree=0.9,
+                    objective="binary:logistic",
+                    eval_metric="logloss",
+                    n_jobs=-1,
+                    random_state=random_state,
+                )
             ),
             "hyperparameters": {
                 "n_estimators": 300,
@@ -102,6 +115,8 @@ def _build_models(random_state: int) -> dict[str, dict[str, Any]]:
                 "learning_rate": 0.05,
                 "subsample": 0.9,
                 "colsample_bytree": 0.9,
+                "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+                "hard_https_root_phish_weight": 12.0,
                 "objective": "binary:logistic",
                 "eval_metric": "logloss",
                 "n_jobs": -1,
@@ -273,14 +288,18 @@ def run_training_pipeline(
 
     X = np.asarray(extract_features_batch(dataset.urls), dtype=np.float32)
     y = np.asarray(dataset.labels, dtype=np.int64)
+    indices = np.arange(len(y))
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
+    tr_idx, te_idx = train_test_split(
+        indices,
         test_size=test_size,
         random_state=random_state,
         stratify=y,
     )
+    X_train, X_test = X[tr_idx], X[te_idx]
+    y_train, y_test = y[tr_idx], y[te_idx]
+    urls_train = [dataset.urls[i] for i in tr_idx]
+    urls_test = [dataset.urls[i] for i in te_idx]
 
     out_root = Path(output_dir)
     models_dir = out_root / "models"
@@ -295,10 +314,10 @@ def run_training_pipeline(
         display_name = spec["display_name"]
 
         # Fit strictly on training subset only.
-        estimator.fit(X_train, y_train)
+        estimator.fit(X_train, y_train, urls=urls_train)
 
-        y_pred = estimator.predict(X_test)
-        y_prob = estimator.predict_proba(X_test)[:, LABEL_PHISHING]
+        y_pred = estimator.predict_from_inputs(X_test, urls_test)
+        y_prob = estimator.predict_proba_from_inputs(X_test, urls_test)[:, LABEL_PHISHING]
 
         metrics = _evaluate_predictions(
             display_name=display_name,

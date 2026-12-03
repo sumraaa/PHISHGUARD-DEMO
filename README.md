@@ -18,7 +18,8 @@ URL-only phishing website detection prototype using Decision Tree, Random Forest
 ├── phishguard/
 │   ├── __init__.py
 │   ├── data.py                # CSV loading, validation, URL deduplication & label mapping
-│   └── features.py            # Shared deterministic 22-feature URL-only extractor
+│   ├── features.py            # Shared deterministic 22-feature URL-only extractor
+│   └── modeling.py            # HybridURLClassifier (22 features + URL char n-grams + hard HTTPS weights)
 ├── templates/
 │   ├── base.html              # Shared skip link, header navigation (Scanner | Research) & footer disclaimer
 │   ├── scanner.html           # Scanner landing page (GET/POST /)
@@ -107,7 +108,7 @@ Open `http://127.0.0.1:5000` in a browser.
 
 - **Dataset cleaning (`PhiUSIIL_Phishing_URL_Dataset.csv`):** `235,795` raw rows → `425` duplicate URLs removed → `235,370` unique URLs (`134,850` legitimate `0`, `100,520` phishing `1`; `54` non-URL/label columns ignored). Stratified 80:20 split (`random_state=42`): `188,296` train / `47,074` test.
 - **Held-out test metrics (`outputs/model_comparison.csv`):**
-  - **Decision Tree:** Accuracy `0.995794`, Precision `0.999248`, Recall `0.990897`, F1 `0.995055`, FPR `0.000556`, ROC-AUC `0.997058` (`TN=26955, FP=15, FN=183, TP=19921`)
-  - **Random Forest:** Accuracy `0.995581`, Precision `0.998497`, Recall `0.991146`, F1 `0.994808`, FPR `0.001112`, ROC-AUC `0.996978` (`TN=26940, FP=30, FN=178, TP=19926`)
-  - **XGBoost:** Accuracy `0.995879`, Precision `0.998997`, Recall `0.991345`, F1 `0.995157`, FPR `0.000742`, ROC-AUC `0.997830` (`TN=26950, FP=20, FN=174, TP=19930`)
-- **Automated test suite:** `30/30` tests passing via `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+  - **Decision Tree:** Accuracy `0.996835`, Precision `0.996368`, Recall `0.996220`, F1 `0.996294`, FPR `0.002707`, ROC-AUC `0.997772` (`TN=26897, FP=73, FN=76, TP=20028`)
+  - **Random Forest:** Accuracy `0.998109`, Precision `0.999601`, Recall `0.995971`, F1 `0.997782`, FPR `0.000297`, ROC-AUC `0.999303` (`TN=26962, FP=8, FN=81, TP=20023`)
+  - **XGBoost:** Accuracy `0.998088`, Precision `0.999301`, Recall `0.996220`, F1 `0.997758`, FPR `0.000519`, ROC-AUC `0.999065` (`TN=26956, FP=14, FN=76, TP=20028`)
+- **Automated test suite:** `32/32` tests passing via `.venv\Scripts\python.exe -m unittest discover -s tests -v`.

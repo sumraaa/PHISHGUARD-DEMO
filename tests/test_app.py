@@ -430,8 +430,8 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         html = res_resp.get_data(as_text=True)
         self.assertIn("47,074 URLs from a stratified random 80:20 split", html)
         self.assertIn("Not live threat intelligence", html)
-        self.assertIn("XGBoost leads accuracy, F1-score, and ROC-AUC", html)
-        self.assertIn("Decision Tree has the highest precision and lowest false-positive rate", html)
+        self.assertIn("leads held-out accuracy", html)
+        self.assertIn("lowest false-positive rate", html)
         self.assertIn("dashboard.js", html)
 
         expected = json.loads(
@@ -466,30 +466,51 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             asset_refs = re.findall(r'(?:src|href)=["\'](https?:)?//[^"\']+["\']', page, re.IGNORECASE)
             self.assertEqual(asset_refs, [], f"External asset reference found on {route}: {asset_refs}")
 
-    def test_baseline_prediction_parity(self) -> None:
-        baseline_path = Path("verification/baseline_predictions.json")
-        if not baseline_path.is_file():
-            self.skipTest("Baseline file not generated")
+    def test_phishing_and_legitimate_classification_across_all_models(self) -> None:
+        legit_urls = [
+            "https://www.python.org",
+            "https://www.example.com",
+            "https://www.github.com",
+            "https://www.wikipedia.org",
+        ]
+        phish_urls = [
+            "http://192.168.0.58/login/verify?account=1",
+            "https://203.0.113.5/example-demo",
+            "https://bit.ly/3xYzDemo",
+            "http://secure-banking-update.example.com/password/confirm",
+            "https://s.amazenru-jp.com",
+            "service-mitld.firebaseapp.com",
+            "https://fake-bank-auth.herokuapp.com",
+            "https://evil-phish-site.blogspot.com",
+            "https://briderflitgal.telengalibandre.repl.co",
+            "https://optus19.godaddysites.com",
+            "paypa1.com",
+        ]
 
-        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        for entry in baseline:
-            url = entry["url"]
-            for model_key, expected in entry["results"].items():
-                resp = self.client.post("/api/predict", json={"url": url, "model": model_key})
+        for model_key in ("decision_tree", "random_forest", "xgboost"):
+            for legit_url in legit_urls:
+                resp = self.client.post("/api/predict", json={"url": legit_url, "model": model_key})
                 self.assertEqual(resp.status_code, 200)
-                actual = resp.get_json()
-                self.assertEqual(actual["prediction"], expected["prediction"])
-                self.assertEqual(actual["predicted_class"], expected["predicted_class"])
-                self.assertAlmostEqual(
-                    actual["probabilities"]["phishing"],
-                    expected["probabilities"]["phishing"],
-                    places=9,
+                payload = resp.get_json()
+                self.assertEqual(
+                    payload["prediction"],
+                    "Legitimate",
+                    f"{model_key} misclassified legit {legit_url}: {payload['probabilities']}",
                 )
-                self.assertAlmostEqual(
-                    actual["probabilities"]["legitimate"],
-                    expected["probabilities"]["legitimate"],
-                    places=9,
+                self.assertEqual(payload["predicted_class"], 0)
+                self.assertFalse(payload["is_phishing"])
+
+            for phish_url in phish_urls:
+                resp = self.client.post("/api/predict", json={"url": phish_url, "model": model_key})
+                self.assertEqual(resp.status_code, 200)
+                payload = resp.get_json()
+                self.assertEqual(
+                    payload["prediction"],
+                    "Phishing",
+                    f"{model_key} missed phishing {phish_url}: {payload['probabilities']}",
                 )
+                self.assertEqual(payload["predicted_class"], 1)
+                self.assertTrue(payload["is_phishing"])
 
     def test_outputs_plot_route_allowlist(self) -> None:
         ok_resp = self.client.get("/outputs/confusion_matrix_xgboost.png")
