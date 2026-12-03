@@ -1,41 +1,52 @@
 {% extends "base.html" %}
 
 {% block title %}Scanner — PHISHGUARD{% endblock %}
+{% block main_class %}reading-shell{% endblock %}
 
 {% block content %}
-{% if error_message %}
-<section class="alert alert-error" role="alert">
-  <strong>Input Error:</strong> {{ error_message }}
-</section>
-{% endif %}
+<section class="card" aria-labelledby="scan-heading">
+  <h1 id="scan-heading" class="page-title">Check a link</h1>
+  <p class="lead">
+    Reads the URL text only and never opens or visits the link.
+  </p>
 
-<section class="card scanner-focus-card" aria-labelledby="scan-heading">
-  <div class="card-head">
-    <h1 id="scan-heading">URL Lexical Scanner</h1>
-    <p class="card-subtitle">
-      Check a URL string using 22 static lexical and structural features. Submitted URLs are never visited, resolved, or fetched.
-    </p>
-  </div>
-
-  <form method="post" action="{{ url_for('index') }}" class="scan-form" novalidate>
+  <form
+    id="scanner-form"
+    method="post"
+    action="{{ url_for('index') }}"
+    class="scan-form"
+    data-has-error="{{ 'true' if error_message else 'false' }}"
+    novalidate
+  >
     <div class="field">
-      <label for="url-input">URL String</label>
-      <input
-        id="url-input"
-        name="url"
-        type="text"
-        value="{{ submitted_url }}"
-        placeholder="https://example.com/account/login"
-        autocomplete="off"
-        spellcheck="false"
-        {% if not artifacts.is_ready %}disabled{% endif %}
-        required
-      >
+      <label for="url-input">Paste a link to check</label>
+      <div class="url-input-row">
+        <input
+          id="url-input"
+          name="url"
+          type="text"
+          value="{{ submitted_url }}"
+          placeholder="https://example.com/account/login"
+          autocomplete="off"
+          spellcheck="false"
+          {% if error_message %}aria-invalid="true" aria-describedby="url-error"{% endif %}
+          {% if not artifacts.is_ready %}disabled{% endif %}
+        >
+        <button
+          type="button"
+          id="clear-btn"
+          class="btn btn-clear"
+          {% if not submitted_url %}hidden{% endif %}
+        >Clear</button>
+      </div>
+      <div id="url-error" class="field-error" role="status" aria-live="polite" {% if not error_message %}hidden{% endif %}>
+        {% if error_message %}{{ error_message }}{% endif %}
+      </div>
     </div>
 
-    <div class="scanner-actions-row">
+    <div class="scanner-controls">
       <div class="field model-field">
-        <label for="model-select">Classifier Model</label>
+        <label for="model-select">Model</label>
         <select
           id="model-select"
           name="model"
@@ -51,32 +62,24 @@
         </select>
       </div>
 
-      <div class="field submit-field">
-        <button
-          type="submit"
-          class="btn-analyze"
-          {% if not artifacts.is_ready %}disabled{% endif %}
-        >
-          Analyze URL
-        </button>
-      </div>
+      <button
+        type="submit"
+        id="analyze-btn"
+        class="btn btn-primary"
+        {% if not artifacts.is_ready %}disabled{% endif %}
+      >Analyze</button>
     </div>
   </form>
 
-  <div class="examples-row" aria-label="Illustrative test strings">
-    <span class="examples-label">Illustrative test strings (fills input only):</span>
+  <div class="examples-row" aria-label="Example links">
+    <span class="examples-label">Try an example:</span>
     <button type="button" class="example-btn" data-example-url="https://www.python.org">https://www.python.org</button>
-    <button type="button" class="example-btn" data-example-url="http://192.168.1.50/login/verify?account=1">http://192.168.1.50/login/verify?account=1</button>
-    <button type="button" class="example-btn" data-example-url="https://bit.ly/example-demo">https://bit.ly/example-demo</button>
-  </div>
-
-  <div class="scanner-footnote">
-    <span>Looking for model evaluation metrics?</span>
-    <a href="{{ url_for('dashboard') }}">Open the Held-Out Test Model Dashboard</a>
+    <button type="button" class="example-btn" data-example-url="http://192.168.0.58/login/verify?account=1">http://192.168.0.58/login/verify?account=1</button>
+    <button type="button" class="example-btn" data-example-url="https://203.0.113.5/example-demo">https://203.0.113.5/example-demo</button>
   </div>
 </section>
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+<script src="{{ url_for('static', filename='scanner.js') }}" defer></script>
 {% endblock %}

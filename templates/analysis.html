@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}URL Analysis — PHISHGUARD{% endblock %}
+{% block title %}URL check result — PHISHGUARD{% endblock %}
+{% block main_class %}reading-shell{% endblock %}
 
 {% block content %}
-<section class="card analysis-card" aria-labelledby="analysis-heading">
-  <div class="result-box {{ 'result-phishing' if result.is_phishing else 'result-legitimate' }}" role="region" aria-label="Submitted URL Verdict">
-    <div class="result-top">
-      <div class="verdict-wrap">
+<section class="card" aria-labelledby="verdict-heading">
+  <div class="verdict-panel {{ 'verdict-phishing' if result.is_phishing else 'verdict-legitimate' }}">
+    <div class="verdict-header">
+      <div class="verdict-title-group">
         <span class="verdict-icon" aria-hidden="true">
           {% if result.is_phishing %}
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -22,72 +23,75 @@
           {% endif %}
         </span>
         <div>
-          <span class="result-meta">Real-Time URL Analysis · {{ result.model_name }}</span>
-          <h1 id="analysis-heading" class="result-label">
-            {{ 'Warning: Likely Phishing' if result.is_phishing else 'Likely Legitimate' }}
+          <span class="verdict-kicker">URL check result · {{ result.model_name }}</span>
+          <h1 id="verdict-heading" class="verdict-title">
+            {{ 'Likely phishing' if result.is_phishing else 'Likely legitimate' }}
           </h1>
         </div>
       </div>
-      <span class="class-tag">
-        {{ result.prediction }} (Class {{ result.predicted_class }})
-      </span>
     </div>
 
-    {% if result.probabilities %}
-    <p class="plain-summary">
-      {% if result.is_phishing %}
-      <strong>{{ result.model_name }}</strong> estimates a
-      <strong>{{ "%.2f"|format(result.probabilities.phishing * 100) }}%</strong> phishing probability
-      (and <strong>{{ "%.2f"|format(result.probabilities.legitimate * 100) }}%</strong> legitimate).
-      Treat this as a lexical warning signal, not proof of maliciousness.
-      {% else %}
-      <strong>{{ result.model_name }}</strong> estimates a
-      <strong>{{ "%.2f"|format(result.probabilities.legitimate * 100) }}%</strong> legitimate probability
-      (and <strong>{{ "%.2f"|format(result.probabilities.phishing * 100) }}%</strong> phishing).
-      A legitimate estimate is not a guarantee that a site is safe.
-      {% endif %}
+    {% if result.is_phishing %}
+    <p class="verdict-guidance">
+      Do not enter passwords, personal details, or card numbers. If you need this service, open a new tab and type the organisation's address yourself.
+    </p>
+    {% else %}
+    <p class="verdict-guidance">
+      This checks the URL text only and cannot confirm a site is safe. Always check the domain carefully before signing in or entering sensitive details.
     </p>
     {% endif %}
 
-    <div class="analyzed-line">
-      <span class="analyzed-key">Submitted URL:</span>
-      <code>{{ result.url }}</code>
+    <div class="verdict-actions">
+      <a href="{{ url_for('index') }}" class="btn btn-primary">Check another URL</a>
+      <a href="{{ url_for('research') }}" class="btn btn-secondary">Research</a>
+    </div>
+  </div>
+
+  <div class="analysis-meta">
+    <div class="meta-row">
+      <span class="meta-label">Submitted URL (plain text, never opened)</span>
+      <code class="url-readout">{{ result.url }}</code>
     </div>
 
-    {% if result.probabilities %}
+    <div class="meta-row">
+      <span class="meta-label">Model</span>
+      <strong>{{ result.model_name }}</strong>
+    </div>
+
+    {% if result.probabilities is defined and result.probabilities %}
     <div class="prob-grid">
-      <div class="prob-item">
+      <div class="prob-card">
         <div class="prob-head">
-          <span>Phishing (Class 1)</span>
+          <span>Phishing probability</span>
           <strong>{{ "%.2f"|format(result.probabilities.phishing * 100) }}%</strong>
         </div>
-        <div class="prob-track" aria-hidden="true">
-          <div
-            class="prob-bar bar-phishing"
-            style="width: {{ "%.2f"|format(result.probabilities.phishing * 100) }}%;"
-          ></div>
-        </div>
+        <progress
+          class="prob-meter prob-meter-phish"
+          max="100"
+          value="{{ '%.2f'|format(result.probabilities.phishing * 100) }}"
+          aria-label="Phishing probability {{ '%.2f'|format(result.probabilities.phishing * 100) }} percent"
+        ></progress>
       </div>
 
-      <div class="prob-item">
+      <div class="prob-card">
         <div class="prob-head">
-          <span>Legitimate (Class 0)</span>
+          <span>Legitimate probability</span>
           <strong>{{ "%.2f"|format(result.probabilities.legitimate * 100) }}%</strong>
         </div>
-        <div class="prob-track" aria-hidden="true">
-          <div
-            class="prob-bar bar-legitimate"
-            style="width: {{ "%.2f"|format(result.probabilities.legitimate * 100) }}%;"
-          ></div>
-        </div>
+        <progress
+          class="prob-meter prob-meter-legit"
+          max="100"
+          value="{{ '%.2f'|format(result.probabilities.legitimate * 100) }}"
+          aria-label="Legitimate probability {{ '%.2f'|format(result.probabilities.legitimate * 100) }} percent"
+        ></progress>
       </div>
     </div>
     {% endif %}
   </div>
 
   {% if result.explanation %}
-  <div class="explanation-block">
-    <h2>URL-Derived Signals</h2>
+  <div class="signals-block">
+    <h2>Signals from the URL text</h2>
     <ul>
       {% for note in result.explanation %}
       <li>{{ note }}</li>
@@ -97,9 +101,8 @@
   {% endif %}
 
   {% if result.features %}
-  <div class="features-section">
-    <h2>22 Extracted URL-Only Features</h2>
-    <p class="card-subtitle">Calculated strictly from the submitted URL string by the shared feature extractor.</p>
+  <details class="features-details">
+    <summary>What the model looked at (22 URL-only features)</summary>
     <div class="features-grid">
       {% for fname, fval in result.features.items() %}
       <div class="feature-cell">
@@ -108,12 +111,7 @@
       </div>
       {% endfor %}
     </div>
-  </div>
+  </details>
   {% endif %}
-
-  <div class="analysis-actions">
-    <a href="{{ url_for('reset_scan') }}" class="btn-analyze btn-link">Check another URL</a>
-    <a href="{{ url_for('dashboard') }}" class="btn-secondary">View Model Dashboard</a>
-  </div>
 </section>
 {% endblock %}

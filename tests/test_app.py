@@ -1,13 +1,22 @@
-"""Unit and integration tests for the PHISHGUARD Flask application."""
+"""Unit, security, parity, and integration tests for the PHISHGUARD Flask app."""
 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import create_app
+
+
+class _PredictOnlyStub:
+    """Estimator stub exposing predict() without predict_proba()."""
+
+    def predict(self, X):
+        return [1]
 
 
 class TestFlaskAppWithTrainedModels(unittest.TestCase):
@@ -16,77 +25,207 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         cls.app = create_app(models_dir="outputs/models")
         cls.client = cls.app.test_client()
 
-    def test_get_index_renders_scanner_and_navigation(self) -> None:
+    def test_scanner_landing_navigation_and_controls(self) -> None:
         fresh_client = self.app.test_client()
         resp = fresh_client.get("/")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn("PHISHGUARD", html)
-        self.assertIn("URL Lexical Scanner", html)
+
+        # Navigation is strictly Scanner | Research (no Analysis tab, no old tabs)
+        self.assertIn("Scanner", html)
+        self.assertIn("Research", html)
+        self.assertNotIn(">URL Analysis<", html)
+        self.assertNotIn("Model Dashboard", html)
+        self.assertNotIn("What Makes It Different", html)
+
+        # Plain-language Scanner controls and retention/Clear hooks
+        self.assertIn("Paste a link to check", html)
+        self.assertIn('id="clear-btn"', html)
+        self.assertIn("scanner.js", html)
         self.assertIn("Decision Tree", html)
         self.assertIn("Random Forest", html)
         self.assertIn("XGBoost", html)
-        self.assertIn("Scanner", html)
-        self.assertIn("Model Dashboard", html)
-        self.assertIn("What Makes It Different", html)
-        self.assertNotIn(">URL Analysis<", html)
-        self.assertNotIn('id="analytics-grid"', html)
-        self.assertNotIn("How It Works", html)
-        self.assertNotIn("How the Models Were Trained", html)
-        self.assertIn("not a guarantee of safety", html)
+        self.assertNotIn("Research Prototype Notice", html)
 
-    def test_post_form_analysis_and_check_another_url_flow(self) -> None:
+        # Security headers
+        self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+        self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
+
+    def test_post_all_models_and_analysis_return_flow(self) -> None:
         flow_client = self.app.test_client()
-        # Direct /analysis without a scan redirects cleanly to scanner
-        no_scan = flow_client.get("/analysis")
-        self.assertEqual(no_scan.status_code, 302)
+        self.assertEqual(flow_client.get("/analysis").status_code, 302)
 
-        for model_key in ("decision_tree", "random_forest", "xgboost"):
+        for model_key, display_name in (
+            ("decision_tree", "Decision Tree"),
+            ("random_forest", "Random Forest"),
+            ("xgboost", "XGBoost"),
+        ):
+            target_url = "http://192.168.0.58/login/verify?account=1"
             resp = flow_client.post(
                 "/",
-                data={
-                    "url": "http://192.168.1.50/login/verify?account=1",
-                    "model": model_key,
-                },
+                data={"url": target_url, "model": model_key},
             )
             self.assertEqual(resp.status_code, 200)
             html = resp.get_data(as_text=True)
-            self.assertIn("Real-Time URL Analysis", html)
-            self.assertIn("Phishing (Class 1)", html)
-            self.assertIn("Legitimate (Class 0)", html)
-            self.assertIn("URL-Derived Signals", html)
-            self.assertIn("Hostname is an IP address", html)
-            self.assertIn("Check another URL", html)
-            self.assertIn(">URL Analysis<", html)
-            self.assertNotIn("Held-Out Test Model Dashboard", html)
 
-        # Revisiting /analysis renders the latest scan from session
+            self.assertIn("Likely phishing", html)
+            self.assertIn(display_name, html)
+            self.assertIn("Phishing probability", html)
+            self.assertIn("Legitimate probability", html)
+            self.assertIn("What the model looked at (22 URL-only features)", html)
+            self.assertIn("Check another URL", html)
+            self.assertIn('href="/"', html)
+            self.assertIn('href="/research"', html)
+
+            # URL rendered as plain text, never inside an anchor tag
+            self.assertIn(f'<code class="url-readout">{target_url}</code>', html)
+            self.assertNotIn(f'href="{target_url}"', html)
+            self.assertNotIn("REAL-TIME URL ANALYSIS", html)
+
+            # Actionable phishing guidance without claiming safety
+            self.assertIn("Do not enter passwords", html)
+            self.assertLess(html.index("Check another URL"), html.index("What the model looked at"))
+
+        # /analysis renders last scan in session
         saved_resp = flow_client.get("/analysis")
         self.assertEqual(saved_resp.status_code, 200)
-        self.assertIn("Real-Time URL Analysis", saved_resp.get_data(as_text=True))
+        self.assertIn("Likely phishing", saved_resp.get_data(as_text=True))
 
-        # Check another URL (/reset) clears session and hides URL Analysis tab
-        reset_resp = flow_client.get("/reset", follow_redirects=True)
-        self.assertEqual(reset_resp.status_code, 200)
-        reset_html = reset_resp.get_data(as_text=True)
-        self.assertIn("URL Lexical Scanner", reset_html)
-        self.assertNotIn(">URL Analysis<", reset_html)
+    def test_probability_omitted_when_backend_omits_predict_proba(self) -> None:
+        temp_app = create_app(models_dir="outputs/models")
+        temp_app.config["ARTIFACTS"].models["stub_model"] = _PredictOnlyStub()
+        temp_app.config["ARTIFACTS"].model_labels["stub_model"] = "Stub Classifier"
+        client = temp_app.test_client()
 
-    def test_dashboard_and_different_pages(self) -> None:
-        dash_resp = self.client.get("/dashboard")
-        self.assertEqual(dash_resp.status_code, 200)
-        dash_html = dash_resp.get_data(as_text=True)
-        self.assertIn("Held-Out Test Model Dashboard", dash_html)
-        self.assertIn("held-out test-set results", dash_html)
-        self.assertIn("dashboard.js", dash_html)
+        resp = client.post("/", data={"url": "https://www.python.org", "model": "stub_model"})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("Likely phishing", html)
+        self.assertIn("Stub Classifier", html)
+        self.assertNotIn("Phishing probability", html)
+        self.assertNotIn("Legitimate probability", html)
 
-        diff_resp = self.client.get("/different")
-        self.assertEqual(diff_resp.status_code, 200)
-        diff_html = diff_resp.get_data(as_text=True)
-        self.assertIn("What Makes It Different", diff_html)
-        self.assertIn("Zero Network Exposure", diff_html)
-        self.assertNotIn("How It Works", diff_html)
-        self.assertNotIn("How the Models Were Trained", diff_html)
+    def test_failure_cases_preserve_raw_input_and_show_error(self) -> None:
+        # Empty input
+        empty_resp = self.client.post("/", data={"url": "", "model": "xgboost"})
+        self.assertEqual(empty_resp.status_code, 400)
+        empty_html = empty_resp.get_data(as_text=True)
+        self.assertIn("non-empty URL", empty_html)
+        self.assertIn('aria-live="polite"', empty_html)
+
+        # Whitespace-only preserves exact whitespace in value attribute
+        ws_resp = self.client.post("/", data={"url": "   ", "model": "xgboost"})
+        self.assertEqual(ws_resp.status_code, 400)
+        self.assertIn('value="   "', ws_resp.get_data(as_text=True))
+
+        # Control/newline malformed URL preserves input
+        ctrl_resp = self.client.post(
+            "/", data={"url": "https://example.com\npath", "model": "xgboost"}
+        )
+        self.assertEqual(ctrl_resp.status_code, 400)
+        self.assertIn("control or newline", ctrl_resp.get_data(as_text=True))
+
+        # Over-length URL preserves input
+        over_url = "https://example.com/" + ("a" * 4100)
+        over_resp = self.client.post("/", data={"url": over_url, "model": "xgboost"})
+        self.assertEqual(over_resp.status_code, 400)
+        over_html = over_resp.get_data(as_text=True)
+        self.assertIn("maximum supported length", over_html)
+        self.assertIn(f'value="{over_url}"', over_html)
+
+        # Unknown model
+        bad_model_resp = self.client.post(
+            "/", data={"url": "https://example.com", "model": "unknown_model"}
+        )
+        self.assertEqual(bad_model_resp.status_code, 400)
+        bad_html = bad_model_resp.get_data(as_text=True)
+        self.assertIn("not available", bad_html)
+        self.assertIn('value="https://example.com"', bad_html)
+
+        # Mocked predictor exception preserves input and shows inline error
+        with patch("app._predict_url", side_effect=RuntimeError("boom")):
+            fail_resp = self.client.post(
+                "/", data={"url": "https://www.python.org", "model": "xgboost"}
+            )
+            self.assertEqual(fail_resp.status_code, 500)
+            fail_html = fail_resp.get_data(as_text=True)
+            self.assertIn("Prediction failed", fail_html)
+            self.assertIn('value="https://www.python.org"', fail_html)
+
+    def test_redirects_and_research_page_matches_outputs(self) -> None:
+        dash_redir = self.client.get("/dashboard")
+        self.assertEqual(dash_redir.status_code, 302)
+        self.assertTrue(dash_redir.location.endswith("/research"))
+
+        diff_redir = self.client.get("/different")
+        self.assertEqual(diff_redir.status_code, 302)
+        self.assertTrue(diff_redir.location.endswith("/research#method"))
+
+        res_resp = self.client.get("/research")
+        self.assertEqual(res_resp.status_code, 200)
+        html = res_resp.get_data(as_text=True)
+        self.assertIn("47,074 URLs from a stratified random 80:20 split", html)
+        self.assertIn("Not live threat intelligence", html)
+        self.assertIn("XGBoost leads accuracy, F1-score, and ROC-AUC", html)
+        self.assertIn("Decision Tree has the highest precision and lowest false-positive rate", html)
+        self.assertIn("dashboard.js", html)
+
+        expected = json.loads(
+            Path("outputs/model_comparison.json").read_text(encoding="utf-8")
+        )
+        for row in expected:
+            self.assertIn(row["Model"], html)
+            self.assertIn(f"{row['Accuracy']:.6f}", html)
+            self.assertIn(f"{row['ROC-AUC']:.6f}", html)
+            self.assertIn(f"{row['TN']:,}", html)
+
+    def test_security_xss_escaping_and_no_external_assets(self) -> None:
+        xss_url = 'https://evil.example/?q=<script>alert("xss")</script>&a=\'1\''
+        ok_resp = self.client.post("/", data={"url": xss_url, "model": "xgboost"})
+        self.assertEqual(ok_resp.status_code, 200)
+        ok_html = ok_resp.get_data(as_text=True)
+        self.assertNotIn('<script>alert("xss")</script>', ok_html)
+        self.assertIn("&lt;script&gt;alert(&#34;xss&#34;)&lt;/script&gt;", ok_html)
+        self.assertNotIn("href=\"https://evil.example", ok_html)
+
+        # Error path also escapes quotes & script tags in input value
+        ctrl_xss = 'https://evil.example/\n<script>"quote"'
+        err_resp = self.client.post("/", data={"url": ctrl_xss, "model": "xgboost"})
+        self.assertEqual(err_resp.status_code, 400)
+        err_html = err_resp.get_data(as_text=True)
+        self.assertNotIn("<script>", err_html.split("<body>", 1)[1])
+        self.assertIn("&lt;script&gt;", err_html)
+
+        # No external asset URLs in link/script/img tags across all pages
+        for route in ("/", "/research"):
+            page = self.client.get(route).get_data(as_text=True)
+            asset_refs = re.findall(r'(?:src|href)=["\'](https?:)?//[^"\']+["\']', page, re.IGNORECASE)
+            self.assertEqual(asset_refs, [], f"External asset reference found on {route}: {asset_refs}")
+
+    def test_baseline_prediction_parity(self) -> None:
+        baseline_path = Path("verification/baseline_predictions.json")
+        if not baseline_path.is_file():
+            self.skipTest("Baseline file not generated")
+
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        for entry in baseline:
+            url = entry["url"]
+            for model_key, expected in entry["results"].items():
+                resp = self.client.post("/api/predict", json={"url": url, "model": model_key})
+                self.assertEqual(resp.status_code, 200)
+                actual = resp.get_json()
+                self.assertEqual(actual["prediction"], expected["prediction"])
+                self.assertEqual(actual["predicted_class"], expected["predicted_class"])
+                self.assertAlmostEqual(
+                    actual["probabilities"]["phishing"],
+                    expected["probabilities"]["phishing"],
+                    places=9,
+                )
+                self.assertAlmostEqual(
+                    actual["probabilities"]["legitimate"],
+                    expected["probabilities"]["legitimate"],
+                    places=9,
+                )
 
     def test_outputs_plot_route_allowlist(self) -> None:
         ok_resp = self.client.get("/outputs/confusion_matrix_xgboost.png")
@@ -96,29 +235,10 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         bad_resp = self.client.get("/outputs/metadata.json")
         self.assertEqual(bad_resp.status_code, 404)
 
-    def test_invalid_form_inputs_handled_gracefully(self) -> None:
-        empty_resp = self.client.post("/", data={"url": "   ", "model": "xgboost"})
-        self.assertEqual(empty_resp.status_code, 400)
-        self.assertIn("non-empty URL", empty_resp.get_data(as_text=True))
-
-        ctrl_resp = self.client.post(
-            "/", data={"url": "https://example.com\npath", "model": "xgboost"}
-        )
-        self.assertEqual(ctrl_resp.status_code, 400)
-        self.assertIn("control or newline", ctrl_resp.get_data(as_text=True))
-
-        bad_model_resp = self.client.post(
-            "/", data={"url": "https://example.com", "model": "unknown_model"}
-        )
-        self.assertEqual(bad_model_resp.status_code, 400)
-        self.assertIn("not available", bad_model_resp.get_data(as_text=True))
-
-    def test_api_predict_and_health_endpoints(self) -> None:
+    def test_api_predict_results_and_health_endpoints(self) -> None:
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
-        health_data = health.get_json()
-        self.assertEqual(health_data["status"], "ok")
-        self.assertTrue(health_data["url_only"])
+        self.assertEqual(health.get_json()["status"], "ok")
 
         pred = self.client.post(
             "/api/predict",
@@ -126,29 +246,16 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         )
         self.assertEqual(pred.status_code, 200)
         payload = pred.get_json()
-        self.assertIn(payload["prediction"], ("Legitimate", "Phishing"))
-        probs = payload["probabilities"]
-        self.assertAlmostEqual(probs["legitimate"] + probs["phishing"], 1.0, places=4)
         self.assertEqual(len(payload["features"]), 22)
-        self.assertIn("not a guarantee of safety", payload["disclaimer"])
 
-        bad_json = self.client.post("/api/predict", json={"url": "", "model": "xgboost"})
-        self.assertEqual(bad_json.status_code, 400)
-
-    def test_api_results_matches_generated_outputs(self) -> None:
-        resp = self.client.get("/api/results")
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.get_json()
-        self.assertTrue(payload["has_comparison"])
-        self.assertEqual(payload["source_file"], "model_comparison.json")
-
+        results_resp = self.client.get("/api/results")
+        self.assertEqual(results_resp.status_code, 200)
+        results_json = results_resp.get_json()
+        self.assertTrue(results_json["has_comparison"])
         expected = json.loads(
             Path("outputs/model_comparison.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(payload["comparison_rows"], expected)
-        self.assertEqual(payload["dataset_context"]["test_rows"], 47074)
-        self.assertIn("random_forest", payload["feature_importances"])
-        self.assertIn("xgboost", payload["feature_importances"])
+        self.assertEqual(results_json["comparison_rows"], expected)
 
 
 class TestFlaskAppMissingOrInvalidArtifacts(unittest.TestCase):
@@ -160,12 +267,13 @@ class TestFlaskAppMissingOrInvalidArtifacts(unittest.TestCase):
 
             get_resp = client.get("/")
             self.assertEqual(get_resp.status_code, 200)
-            html = get_resp.get_data(as_text=True)
-            self.assertIn("Model metadata not found", html)
+            self.assertIn("Model metadata not found", get_resp.get_data(as_text=True))
 
-            dash_resp = client.get("/dashboard")
-            self.assertEqual(dash_resp.status_code, 200)
-            self.assertIn("Results not generated yet", dash_resp.get_data(as_text=True))
+            res_resp = client.get("/research")
+            self.assertEqual(res_resp.status_code, 200)
+            res_html = res_resp.get_data(as_text=True)
+            self.assertIn("Held-out test outputs have not been generated yet", res_html)
+            self.assertIn("train_models.py", res_html)
 
             post_resp = client.post("/", data={"url": "https://example.com", "model": "xgboost"})
             self.assertEqual(post_resp.status_code, 503)

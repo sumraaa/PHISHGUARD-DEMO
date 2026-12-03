@@ -315,43 +315,42 @@ def validate_url_input(raw_url: str | None) -> tuple[str | None, str | None]:
 
 
 def build_explanation(feature_map: dict[str, int], predicted_label: str) -> list[str]:
-    """Generate human-readable lexical/structural notes from the 22 URL features."""
+    """Generate factual lexical/structural notes strictly from the 22 extracted features."""
     notes: list[str] = []
 
     if feature_map["has_https"] == 1:
-        notes.append("Uses HTTPS scheme (common on legitimate sites, though phishing sites can also use HTTPS).")
+        notes.append("Scheme is HTTPS (has_https = 1).")
     else:
-        notes.append("Does not use an explicit HTTPS scheme.")
+        notes.append("Scheme is not HTTPS (has_https = 0).")
 
     if feature_map["has_ip_address"] == 1:
-        notes.append("Hostname is an IP address rather than a domain name.")
+        notes.append("Host parses as an IP address (has_ip_address = 1).")
 
     if feature_map["has_url_shortener"] == 1:
-        notes.append("Hostname matches a known URL-shortener domain.")
+        notes.append("Hostname matches a configured URL shortener (has_url_shortener = 1).")
 
     if feature_map["has_suspicious_keyword"] == 1:
-        notes.append("Contains one or more credential/account keywords (e.g., login, verify, secure, account).")
+        notes.append("Lowercased URL contains a configured keyword such as login, verify, secure, or account (has_suspicious_keyword = 1).")
 
     if feature_map["has_port"] == 1:
-        notes.append("Specifies an explicit port number in the URL.")
+        notes.append("Explicit port number is present (has_port = 1).")
 
     if feature_map["has_ip_address"] == 0 and feature_map["subdomain_count"] > 0:
-        notes.append(f"Has {feature_map['subdomain_count']} subdomain level(s) beyond the root domain.")
+        notes.append(f"Subdomain levels beyond root domain: {feature_map['subdomain_count']}.")
 
     if feature_map["count_query_parameters"] > 0:
-        notes.append(f"Includes {feature_map['count_query_parameters']} query parameter(s) (query length {feature_map['query_length']}).")
+        notes.append(
+            f"Query parameters: {feature_map['count_query_parameters']} "
+            f"(query_length = {feature_map['query_length']})."
+        )
 
     notes.append(
-        f"Overall structure: {feature_map['url_length']} chars total "
+        f"Character counts: {feature_map['url_length']} total chars "
         f"(host {feature_map['hostname_length']}, path {feature_map['path_length']}), "
-        f"{feature_map['count_dots']} dot(s), {feature_map['count_slash']} slash(es), "
-        f"{feature_map['count_digits']} digit(s), and {feature_map['count_special_chars']} non-alphanumeric char(s)."
+        f"{feature_map['count_dots']} dots, {feature_map['count_slash']} slashes, "
+        f"{feature_map['count_digits']} digits, {feature_map['count_letters']} letters, "
+        f"{feature_map['count_special_chars']} non-alphanumeric chars."
     )
-
-    if predicted_label.lower() == "legitimate":
-        notes.append("Combined 22-feature pattern aligns more closely with legitimate training URLs.")
-    else:
-        notes.append("Combined 22-feature pattern aligns more closely with phishing training URLs.")
 
     return notes
 
@@ -365,12 +364,17 @@ def _predict_url(
     features_array = np.asarray([ordered_vector], dtype=np.float32)
 
     estimator = artifacts.models[model_key]
-    probs = estimator.predict_proba(features_array)[0]
-    classes = list(getattr(estimator, "classes_", [artifacts.negative_class, artifacts.positive_class]))
-
-    prob_by_class = {int(cls): float(prob) for cls, prob in zip(classes, probs)}
-    phishing_prob = prob_by_class.get(artifacts.positive_class, 0.0)
-    legitimate_prob = prob_by_class.get(artifacts.negative_class, 0.0)
+    probabilities: dict[str, float] | None = None
+    if hasattr(estimator, "predict_proba"):
+        probs = estimator.predict_proba(features_array)[0]
+        classes = list(
+            getattr(estimator, "classes_", [artifacts.negative_class, artifacts.positive_class])
+        )
+        prob_by_class = {int(cls): float(prob) for cls, prob in zip(classes, probs)}
+        probabilities = {
+            "legitimate": prob_by_class.get(artifacts.negative_class, 0.0),
+            "phishing": prob_by_class.get(artifacts.positive_class, 0.0),
+        }
 
     predicted_class = int(estimator.predict(features_array)[0])
     raw_label = artifacts.label_mapping.get(
@@ -385,10 +389,7 @@ def _predict_url(
         "predicted_class": predicted_class,
         "prediction": prediction_title,
         "is_phishing": predicted_class == artifacts.positive_class,
-        "probabilities": {
-            "legitimate": legitimate_prob,
-            "phishing": phishing_prob,
-        },
+        "probabilities": probabilities,
         "explanation": build_explanation(feature_map, prediction_title),
         "features": feature_map,
         "disclaimer": SAFETY_DISCLAIMER,
@@ -418,13 +419,19 @@ def create_app(
         else next(iter(artifacts.models), "")
     )
 
-    def _has_last_scan() -> bool:
-        saved = session.get("last_scan")
-        return (
-            isinstance(saved, dict)
-            and isinstance(saved.get("url"), str)
-            and saved.get("model") in app.config["ARTIFACTS"].models
+    @app.after_request
+    def apply_security_headers(response: Any) -> Any:
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self'; font-src 'self'; connect-src 'self'; "
+            "object-src 'none'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'none'",
         )
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
 
     @app.route("/", methods=["GET", "POST"])
     def index() -> tuple[str, int] | str:
@@ -453,28 +460,35 @@ def create_app(
                     error_message = validation_error
                     status_code = 400
                 else:
-                    result = _predict_url(current_artifacts, cleaned_url, selected_model)
-                    session["last_scan"] = {
-                        "url": cleaned_url,
-                        "model": selected_model,
-                    }
-                    return (
-                        render_template(
-                            "analysis.html",
-                            active_page="analysis",
-                            has_analysis=True,
-                            artifacts=current_artifacts,
-                            result=result,
-                            disclaimer=SAFETY_DISCLAIMER,
-                        ),
-                        200,
-                    )
+                    try:
+                        result = _predict_url(
+                            current_artifacts, cleaned_url, selected_model
+                        )
+                    except Exception:  # noqa: BLE001
+                        error_message = (
+                            "Prediction failed for the selected model. Please try again."
+                        )
+                        status_code = 500
+                    else:
+                        session["last_scan"] = {
+                            "url": cleaned_url,
+                            "model": selected_model,
+                        }
+                        return (
+                            render_template(
+                                "analysis.html",
+                                active_page="analysis",
+                                artifacts=current_artifacts,
+                                result=result,
+                                disclaimer=SAFETY_DISCLAIMER,
+                            ),
+                            200,
+                        )
 
         return (
             render_template(
                 "scanner.html",
                 active_page="scanner",
-                has_analysis=_has_last_scan(),
                 artifacts=current_artifacts,
                 submitted_url=submitted_url,
                 selected_model=selected_model,
@@ -496,46 +510,44 @@ def create_app(
         ):
             return redirect(url_for("index"))
 
-        result = _predict_url(current_artifacts, saved["url"], saved["model"])
+        try:
+            result = _predict_url(current_artifacts, saved["url"], saved["model"])
+        except Exception:  # noqa: BLE001
+            return redirect(url_for("index"))
+
         return render_template(
             "analysis.html",
             active_page="analysis",
-            has_analysis=True,
             artifacts=current_artifacts,
             result=result,
             disclaimer=SAFETY_DISCLAIMER,
         )
 
-    @app.get("/reset")
-    def reset_scan() -> Any:
-        session.pop("last_scan", None)
-        return redirect(url_for("index"))
-
-    @app.get("/dashboard")
-    def dashboard() -> str:
+    @app.get("/research")
+    def research() -> str:
         current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
         current_research = load_research_results(
             app.config["OUTPUTS_DIR"], current_artifacts
         )
         return render_template(
-            "dashboard.html",
-            active_page="dashboard",
-            has_analysis=_has_last_scan(),
+            "research.html",
+            active_page="research",
             artifacts=current_artifacts,
             research=current_research,
             disclaimer=SAFETY_DISCLAIMER,
         )
 
+    @app.get("/dashboard")
+    def dashboard() -> Any:
+        return redirect(url_for("research"))
+
     @app.get("/different")
-    def different() -> str:
-        current_artifacts: LoadedArtifacts = app.config["ARTIFACTS"]
-        return render_template(
-            "different.html",
-            active_page="different",
-            has_analysis=_has_last_scan(),
-            artifacts=current_artifacts,
-            disclaimer=SAFETY_DISCLAIMER,
-        )
+    def different() -> Any:
+        return redirect(url_for("research") + "#method")
+
+    @app.get("/reset")
+    def reset_scan() -> Any:
+        return redirect(url_for("index"))
 
     @app.get("/api/results")
     def api_results() -> tuple[Any, int]:

@@ -25,7 +25,8 @@ __pycache__/
 *.zip
 outputs/
 
-# Logs, temporary & OS files
+# Logs, temporary, verification & OS files
+verification/
 *.log
 *.tmp
 *.bak

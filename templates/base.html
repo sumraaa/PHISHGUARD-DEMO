@@ -3,17 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}PHISHGUARD — URL-Only Phishing Research Tool{% endblock %}</title>
+  <title>{% block title %}PHISHGUARD — URL Phishing Check{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
   <header class="topbar">
     <div class="topbar-inner">
       <a href="{{ url_for('index') }}" class="brand">
         <span class="brand-mark" aria-hidden="true">PG</span>
         <span>
           <span class="brand-name">PHISHGUARD</span>
-          <span class="brand-sub">URL-Only Phishing Detection</span>
+          <span class="brand-sub">URL text checker</span>
         </span>
       </a>
 
@@ -23,34 +25,19 @@
           class="nav-link {{ 'is-active' if active_page == 'scanner' else '' }}"
           {% if active_page == 'scanner' %}aria-current="page"{% endif %}
         >Scanner</a>
-
-        {% if has_analysis %}
         <a
-          href="{{ url_for('analysis') }}"
-          class="nav-link {{ 'is-active' if active_page == 'analysis' else '' }}"
-          {% if active_page == 'analysis' %}aria-current="page"{% endif %}
-        >URL Analysis</a>
-        {% endif %}
-
-        <a
-          href="{{ url_for('dashboard') }}"
-          class="nav-link {{ 'is-active' if active_page == 'dashboard' else '' }}"
-          {% if active_page == 'dashboard' %}aria-current="page"{% endif %}
-        >Model Dashboard</a>
-
-        <a
-          href="{{ url_for('different') }}"
-          class="nav-link {{ 'is-active' if active_page == 'different' else '' }}"
-          {% if active_page == 'different' %}aria-current="page"{% endif %}
-        >What Makes It Different</a>
+          href="{{ url_for('research') }}"
+          class="nav-link {{ 'is-active' if active_page == 'research' else '' }}"
+          {% if active_page == 'research' %}aria-current="page"{% endif %}
+        >Research</a>
       </nav>
     </div>
   </header>
 
-  <main class="container">
+  <main id="main-content" class="container {% block main_class %}{% endblock %}">
     {% if artifacts.load_errors %}
     <section class="alert alert-warning" role="alert">
-      <strong>Model Artifact Notice:</strong>
+      <strong>Model files notice:</strong>
       <ul>
         {% for err in artifacts.load_errors %}
         <li>{{ err }}</li>
@@ -60,10 +47,6 @@
     {% endif %}
 
     {% block content %}{% endblock %}
-
-    <footer class="disclaimer" role="note">
-      <strong>Research Prototype Notice:</strong> {{ disclaimer }}
-    </footer>
   </main>
 
   {% block scripts %}{% endblock %}

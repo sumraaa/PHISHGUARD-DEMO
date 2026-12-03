@@ -1,16 +1,17 @@
 /**
- * Interactive SVG analytics dashboard for PHISHGUARD.
- * Loads held-out test metrics, confusion counts, and fitted feature importances
- * strictly from GET /api/results (backed by outputs/).
+ * Interactive SVG analytics for the PHISHGUARD Research page (/research).
+ * Loads held-out test metrics, error counts, confusion matrices, and fitted
+ * feature importances strictly from GET /api/results (backed by outputs/).
+ * Avoids inline style attributes on HTML nodes to satisfy strict style-src 'self' CSP.
  */
 (function () {
   "use strict";
 
   const METRICS = [
-    { key: "Accuracy", label: "Accuracy", color: "#2563eb" },
-    { key: "Precision", label: "Precision", color: "#0284c7" },
-    { key: "Recall", label: "Recall", color: "#15803d" },
-    { key: "F1-score", label: "F1-score", color: "#4f46e5" },
+    { key: "Accuracy", label: "Accuracy", color: "var(--chart-1)", swatchClass: "swatch-1" },
+    { key: "Precision", label: "Precision", color: "var(--chart-2)", swatchClass: "swatch-2" },
+    { key: "Recall", label: "Recall", color: "var(--chart-3)", swatchClass: "swatch-3" },
+    { key: "F1-score", label: "F1-score", color: "var(--chart-4)", swatchClass: "swatch-4" },
   ];
 
   const state = {
@@ -46,10 +47,6 @@
 
   function formatInt(n) {
     return Number(n).toLocaleString("en-US");
-  }
-
-  function formatPct(val, decimals) {
-    return (Number(val) * 100).toFixed(decimals) + "%";
   }
 
   function showTooltip(tooltipEl, containerEl, targetEl, text) {
@@ -92,7 +89,6 @@
     const wrap = document.getElementById("comparison-chart-wrap");
     const subtitle = document.getElementById("comparison-subtitle");
     const legend = document.getElementById("comparison-legend");
-    const footer = document.getElementById("comparison-footer");
     const tooltip = document.getElementById("comparison-tooltip");
     if (!wrap || !data.comparison_rows || !data.comparison_rows.length) return;
 
@@ -103,11 +99,10 @@
 
     if (subtitle) {
       subtitle.textContent = isZoom
-        ? "Accuracy, precision, recall, and F1-score (zoomed Y-axis: 98.5%–100% to compare close scores)"
-        : "Accuracy, precision, recall, and F1-score on the held-out test split (full 0%–100% scale)";
+        ? "Accuracy, precision, recall, and F1-score (zoomed Y-axis: 98.5%–100% to compare close scores)."
+        : "Accuracy, precision, recall, and F1-score on the held-out test set (full 0%–100% scale).";
     }
 
-    // Update metric toggle active states
     document.querySelectorAll("[data-metric-btn]").forEach((btn) => {
       const active = btn.getAttribute("data-metric-btn") === state.selectedMetric;
       btn.classList.toggle("is-active", active);
@@ -122,7 +117,6 @@
       scaleBtn.setAttribute("aria-pressed", String(isZoom));
     }
 
-    // Legend
     if (legend) {
       legend.innerHTML = "";
       METRICS.forEach((m) => {
@@ -133,9 +127,7 @@
           className: "legend-btn" + (active ? "" : " is-dimmed"),
           "aria-pressed": String(state.selectedMetric === m.key),
         });
-        const sw = el("i", { className: "swatch" });
-        sw.style.background = m.color;
-        btn.appendChild(sw);
+        btn.appendChild(el("i", { className: `swatch ${m.swatchClass}` }));
         btn.appendChild(document.createTextNode(m.label));
         btn.addEventListener("click", () => {
           state.selectedMetric =
@@ -151,15 +143,14 @@
         ? METRICS
         : METRICS.filter((m) => m.key === state.selectedMetric);
 
-    // Clear old SVG only
     const oldSvg = wrap.querySelector("svg");
     if (oldSvg) oldSvg.remove();
 
-    const width = 500;
-    const height = 228;
-    const padLeft = 52;
-    const padRight = 14;
-    const padTop = 20;
+    const width = 620;
+    const height = 240;
+    const padLeft = 56;
+    const padRight = 18;
+    const padTop = 22;
     const padBottom = 38;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
@@ -168,8 +159,7 @@
       class: "chart-svg",
       viewBox: `0 0 ${width} ${height}`,
       role: "img",
-      "aria-label":
-        "Interactive bar chart of held-out model comparison metrics",
+      "aria-label": "Held-out model metric comparison bar chart",
     });
 
     const ticks = isZoom ? [98.5, 99.0, 99.5, 100.0] : [0, 25, 50, 75, 100];
@@ -189,7 +179,7 @@
         svgEl(
           "text",
           {
-            x: padLeft - 6,
+            x: padLeft - 8,
             y: (y + 4).toFixed(1),
             "text-anchor": "end",
             class: "axis-label",
@@ -199,13 +189,12 @@
       );
     });
 
-    const groupCount = rows.length;
-    const groupSlot = plotW / groupCount;
-    const barGap = 4;
+    const groupSlot = plotW / rows.length;
+    const barGap = 5;
     const barW =
       activeMetrics.length === 1
-        ? 44
-        : Math.min(22, (groupSlot - 28) / activeMetrics.length - barGap);
+        ? 46
+        : Math.min(24, (groupSlot - 32) / activeMetrics.length - barGap);
 
     rows.forEach((row, idx) => {
       const groupCenter = padLeft + groupSlot * (idx + 0.5);
@@ -272,21 +261,136 @@
     });
 
     wrap.insertBefore(svg, tooltip);
+  }
+
+  function renderErrorCountsCard(data) {
+    const wrap = document.getElementById("error-counts-wrap");
+    const tooltip = document.getElementById("error-counts-tooltip");
+    const footer = document.getElementById("error-counts-footer");
+    if (!wrap || !data.comparison_rows || !data.comparison_rows.length) return;
+
+    const rows = data.comparison_rows;
+    const oldSvg = wrap.querySelector("svg");
+    if (oldSvg) oldSvg.remove();
+
+    const width = 460;
+    const height = 215;
+    const padLeft = 44;
+    const padRight = 14;
+    const padTop = 22;
+    const padBottom = 36;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    const maxCount = Math.max(
+      1,
+      ...rows.map((r) => Math.max(Number(r.FP), Number(r.FN)))
+    );
+    const maxY = Math.ceil(maxCount / 50) * 50;
+
+    const svg = svgEl("svg", {
+      class: "chart-svg",
+      viewBox: `0 0 ${width} ${height}`,
+      role: "img",
+      "aria-label": "Misclassified test URL counts (FP vs FN) starting at zero",
+    });
+
+    const tickCount = 4;
+    for (let i = 0; i <= tickCount; i += 1) {
+      const val = Math.round((maxY * i) / tickCount);
+      const y = padTop + plotH * (1 - val / maxY);
+      svg.appendChild(
+        svgEl("line", {
+          x1: padLeft,
+          y1: y.toFixed(1),
+          x2: width - padRight,
+          y2: y.toFixed(1),
+          class: val === 0 ? "grid-line grid-baseline" : "grid-line",
+        })
+      );
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: padLeft - 6,
+            y: (y + 4).toFixed(1),
+            "text-anchor": "end",
+            class: "axis-label",
+          },
+          String(val)
+        )
+      );
+    }
+
+    const slot = plotW / rows.length;
+    const barW = 28;
+    const gap = 8;
+
+    rows.forEach((row, idx) => {
+      const center = padLeft + slot * (idx + 0.5);
+      const startX = center - (barW * 2 + gap) / 2;
+
+      const pairs = [
+        { key: "FP", label: "False positives", val: Number(row.FP), color: "var(--chart-fp)" },
+        { key: "FN", label: "False negatives", val: Number(row.FN), color: "var(--chart-fn)" },
+      ];
+
+      pairs.forEach((p, pIdx) => {
+        const barH = Math.max(2, (p.val / maxY) * plotH);
+        const x = startX + pIdx * (barW + gap);
+        const y = padTop + plotH - barH;
+        const rect = svgEl("rect", {
+          x: x.toFixed(1),
+          y: y.toFixed(1),
+          width: barW,
+          height: barH.toFixed(1),
+          rx: 2,
+          fill: p.color,
+          class: "svg-bar",
+          tabindex: "0",
+          role: "graphics-symbol",
+          "aria-label": `${row.Model} ${p.label}: ${formatInt(p.val)}`,
+        });
+        attachTipEvents(
+          rect,
+          tooltip,
+          wrap,
+          `${row.Model} · ${p.label}: ${formatInt(p.val)}`
+        );
+        svg.appendChild(rect);
+
+        svg.appendChild(
+          svgEl(
+            "text",
+            {
+              x: (x + barW / 2).toFixed(1),
+              y: Math.max(12, y - 5).toFixed(1),
+              "text-anchor": "middle",
+              class: "bar-value-label",
+            },
+            formatInt(p.val)
+          )
+        );
+      });
+
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: center.toFixed(1),
+            y: height - 10,
+            "text-anchor": "middle",
+            class: "axis-cat",
+          },
+          row.Model
+        )
+      );
+    });
+
+    wrap.insertBefore(svg, tooltip);
 
     if (footer && data.summary_stats) {
-      const s = data.summary_stats;
-      const testCount =
-        data.dataset_context && data.dataset_context.test_rows
-          ? `Test set: ${formatInt(data.dataset_context.test_rows)} URLs`
-          : "";
-      footer.innerHTML = "";
-      const leftSpan = el("span");
-      leftSpan.appendChild(document.createTextNode("Best F1-score: "));
-      leftSpan.appendChild(
-        el("strong", null, `${s.best_f1_model} (${Number(s.best_f1_pct).toFixed(2)}%)`)
-      );
-      footer.appendChild(leftSpan);
-      if (testCount) footer.appendChild(el("span", null, testCount));
+      footer.textContent = `Total misclassified: ${data.summary_stats.misclassified_summary}`;
     }
   }
 
@@ -309,23 +413,23 @@
     if (subtitle) {
       if (mode === "fpr") {
         subtitle.textContent =
-          "Share of legitimate test URLs flagged as phishing (0%–0.15% scale; lower is better)";
+          "Share of legitimate test URLs flagged as phishing (starts at 0%; lower is better).";
       } else if (mode === "auc-full") {
         subtitle.textContent =
-          "Held-out ROC-AUC ranking discrimination across thresholds (full 0.00–1.00 scale)";
+          "Held-out ROC-AUC across classification thresholds (full 0.00–1.00 scale).";
       } else {
         subtitle.textContent =
-          "Held-out ROC-AUC comparison (zoomed 0.990–1.000 scale to distinguish top scores)";
+          "Held-out ROC-AUC comparison (zoomed 0.990–1.000 axis to show small differences).";
       }
     }
 
     const oldSvg = wrap.querySelector("svg");
     if (oldSvg) oldSvg.remove();
 
-    const width = 500;
-    const height = 190;
-    const padLeft = 112;
-    const padRight = 92;
+    const width = 460;
+    const height = 195;
+    const padLeft = 108;
+    const padRight = 84;
     const padTop = 18;
     const padBottom = 30;
     const plotW = width - padLeft - padRight;
@@ -335,7 +439,7 @@
       class: "chart-svg",
       viewBox: `0 0 ${width} ${height}`,
       role: "img",
-      "aria-label": "Interactive horizontal bar chart for FPR and ROC-AUC",
+      "aria-label": "False-positive rate and ROC-AUC horizontal bar chart",
     });
 
     let minX = 0;
@@ -401,7 +505,7 @@
             x: padLeft - 10,
             y: (centerY + 4).toFixed(1),
             "text-anchor": "end",
-            class: "axis-cat-sm",
+            class: "axis-cat",
           },
           row.Model
         )
@@ -419,7 +523,7 @@
         width: barW.toFixed(1),
         height: barH.toFixed(1),
         rx: 3,
-        fill: mode === "fpr" ? "#2563eb" : "#0284c7",
+        fill: mode === "fpr" ? "var(--chart-1)" : "var(--chart-2)",
         class: "svg-bar",
         tabindex: "0",
         role: "graphics-symbol",
@@ -465,7 +569,7 @@
         )
       );
       const rightSpan = el("span");
-      rightSpan.appendChild(document.createTextNode("Best AUC: "));
+      rightSpan.appendChild(document.createTextNode("Highest ROC-AUC: "));
       rightSpan.appendChild(
         el("strong", null, `${s.best_auc_model} (${Number(s.best_auc).toFixed(6)})`)
       );
@@ -476,24 +580,21 @@
 
   function renderConfusionMatricesCard(data) {
     const grid = document.getElementById("cm-grid");
-    const footer = document.getElementById("cm-footer");
     const readout = document.getElementById("cm-readout");
     if (!grid || !data.comparison_rows) return;
 
     grid.innerHTML = "";
     data.comparison_rows.forEach((row) => {
       const card = el("div", { className: "cm-card" });
-      const info = el("div", { className: "cm-info" });
-      info.appendChild(el("div", { className: "cm-title" }, row.Model));
+      card.appendChild(el("div", { className: "cm-title" }, row.Model));
       const sub = el("div", { className: "cm-sub" });
       sub.appendChild(document.createTextNode("FP: "));
       sub.appendChild(el("strong", null, formatInt(row.FP)));
       sub.appendChild(document.createTextNode(" · FN: "));
       sub.appendChild(el("strong", null, formatInt(row.FN)));
-      info.appendChild(sub);
+      card.appendChild(sub);
 
-      const tblWrap = el("div", { className: "cm-table-wrap" });
-      tblWrap.appendChild(el("div", { className: "cm-axis-top" }, "Predicted"));
+      card.appendChild(el("div", { className: "cm-axis-top" }, "Predicted"));
 
       const table = el("table", {
         className: "cm-table",
@@ -501,7 +602,7 @@
       });
       const thead = el("thead");
       const headTr = el("tr");
-      headTr.appendChild(el("th", { scope: "col", className: "cm-corner" }, "Actual"));
+      headTr.appendChild(el("th", { scope: "col" }, "Actual"));
       headTr.appendChild(el("th", { scope: "col" }, "Legitimate"));
       headTr.appendChild(el("th", { scope: "col" }, "Phishing"));
       thead.appendChild(headTr);
@@ -514,13 +615,29 @@
       const cells = [
         [
           "Legitimate",
-          { val: row.TN, cls: "cm-good", desc: `True Negative (Actual Legitimate → Predicted Legitimate): ${formatInt(row.TN)} of ${formatInt(legitTotal)} (${((Number(row.TN) / legitTotal) * 100).toFixed(4)}%)` },
-          { val: row.FP, cls: "cm-err", desc: `False Positive (Actual Legitimate → Predicted Phishing): ${formatInt(row.FP)} of ${formatInt(legitTotal)} (${((Number(row.FP) / legitTotal) * 100).toFixed(4)}%)` },
+          {
+            val: row.TN,
+            cls: "cm-good",
+            desc: `True Negative (Actual Legitimate → Predicted Legitimate): ${formatInt(row.TN)} of ${formatInt(legitTotal)} (${((Number(row.TN) / legitTotal) * 100).toFixed(4)}%)`,
+          },
+          {
+            val: row.FP,
+            cls: "cm-err",
+            desc: `False Positive (Actual Legitimate → Predicted Phishing): ${formatInt(row.FP)} of ${formatInt(legitTotal)} (${((Number(row.FP) / legitTotal) * 100).toFixed(4)}%)`,
+          },
         ],
         [
           "Phishing",
-          { val: row.FN, cls: "cm-err", desc: `False Negative (Actual Phishing → Predicted Legitimate): ${formatInt(row.FN)} of ${formatInt(phishTotal)} (${((Number(row.FN) / phishTotal) * 100).toFixed(4)}%)` },
-          { val: row.TP, cls: "cm-good", desc: `True Positive (Actual Phishing → Predicted Phishing): ${formatInt(row.TP)} of ${formatInt(phishTotal)} (${((Number(row.TP) / phishTotal) * 100).toFixed(4)}%)` },
+          {
+            val: row.FN,
+            cls: "cm-err",
+            desc: `False Negative (Actual Phishing → Predicted Legitimate): ${formatInt(row.FN)} of ${formatInt(phishTotal)} (${((Number(row.FN) / phishTotal) * 100).toFixed(4)}%)`,
+          },
+          {
+            val: row.TP,
+            cls: "cm-good",
+            desc: `True Positive (Actual Phishing → Predicted Phishing): ${formatInt(row.TP)} of ${formatInt(phishTotal)} (${((Number(row.TP) / phishTotal) * 100).toFixed(4)}%)`,
+          },
         ],
       ];
 
@@ -528,11 +645,15 @@
         const tr = el("tr");
         tr.appendChild(el("th", { scope: "row" }, rowLabel));
         [c1, c2].forEach((c) => {
-          const td = el("td", {
-            className: `${c.cls} cm-interactive`,
-            tabindex: "0",
-            "aria-label": `${row.Model} ${c.desc}`,
-          }, formatInt(c.val));
+          const td = el(
+            "td",
+            {
+              className: `${c.cls} cm-interactive`,
+              tabindex: "0",
+              "aria-label": `${row.Model} ${c.desc}`,
+            },
+            formatInt(c.val)
+          );
           const updateReadout = () => {
             if (readout) readout.textContent = `${row.Model} · ${c.desc}`;
           };
@@ -544,22 +665,17 @@
       });
 
       table.appendChild(tbody);
-      tblWrap.appendChild(table);
-      card.appendChild(info);
-      card.appendChild(tblWrap);
+      card.appendChild(table);
       grid.appendChild(card);
     });
-
-    if (footer && data.summary_stats) {
-      footer.textContent = `Total misclassified: ${data.summary_stats.misclassified_summary}`;
-    }
   }
 
   function renderFeatureImportanceCard(data) {
-    const grid = document.getElementById("fi-grid");
+    const wrap = document.getElementById("fi-chart-wrap");
+    const tooltip = document.getElementById("fi-tooltip");
     const emptyEl = document.getElementById("fi-empty");
-    const footer = document.getElementById("fi-footer");
-    const readout = document.getElementById("fi-readout");
+    const tableWrap = document.getElementById("fi-table-wrap");
+    const tbody = document.getElementById("fi-tbody");
     const importances = data.feature_importances || {};
     const labels = data.model_labels || {};
 
@@ -574,69 +690,148 @@
         ? ["random_forest", "xgboost"].filter((k) => importances[k])
         : [state.fiModel].filter((k) => importances[k]);
 
-    if (!grid) return;
+    if (!wrap) return;
+    const oldSvg = wrap.querySelector("svg");
+    if (oldSvg) oldSvg.remove();
+
     if (!keys.length) {
-      grid.innerHTML = "";
       if (emptyEl) emptyEl.hidden = false;
-      if (footer) footer.innerHTML = "";
+      if (tableWrap) tableWrap.hidden = true;
       return;
     }
 
     if (emptyEl) emptyEl.hidden = true;
-    grid.classList.toggle("fi-single", keys.length === 1);
-    grid.innerHTML = "";
+    if (tableWrap) tableWrap.hidden = false;
 
-    const limit = keys.length === 1 ? 8 : 6;
+    const perModelLimit = 6;
+    const entries = [];
     keys.forEach((mKey) => {
-      const col = el("div", { className: "fi-col" });
-      col.appendChild(
-        el("div", { className: "fi-title" }, labels[mKey] || mKey)
-      );
-      const list = el("div", { className: "fi-list" });
-      (importances[mKey] || []).slice(0, limit).forEach((item, rank) => {
-        const row = el("div", {
-          className: "fi-row fi-interactive",
-          tabindex: "0",
-          "aria-label": `${labels[mKey] || mKey} #${rank + 1} ${item.name}: ${Number(item.importance).toFixed(4)}`,
+      (importances[mKey] || []).slice(0, perModelLimit).forEach((item, rank) => {
+        entries.push({
+          modelKey: mKey,
+          modelLabel: labels[mKey] || mKey,
+          rank: rank + 1,
+          name: item.name,
+          importance: Number(item.importance),
         });
-        const meta = el("div", { className: "fi-meta" });
-        meta.appendChild(el("code", null, item.name));
-        meta.appendChild(el("span", null, Number(item.importance).toFixed(4)));
-        row.appendChild(meta);
-
-        const track = el("div", { className: "fi-track", "aria-hidden": "true" });
-        const bar = el("div", { className: "fi-bar" });
-        bar.style.width = `${item.bar_pct}%`;
-        track.appendChild(bar);
-        row.appendChild(track);
-
-        const showDetail = () => {
-          if (readout) {
-            readout.textContent = `${labels[mKey] || mKey} · Rank #${rank + 1}: ${item.name} (${Number(item.importance).toFixed(4)} relative importance)`;
-          }
-        };
-        row.addEventListener("mouseenter", showDetail);
-        row.addEventListener("focus", showDetail);
-        list.appendChild(row);
       });
-      col.appendChild(list);
-      grid.appendChild(col);
     });
 
-    if (footer) {
-      footer.innerHTML = "";
-      if (importances.random_forest && importances.random_forest[0]) {
-        const s1 = el("span");
-        s1.appendChild(document.createTextNode("Top RF: "));
-        s1.appendChild(el("strong", null, importances.random_forest[0].name));
-        footer.appendChild(s1);
-      }
-      if (importances.xgboost && importances.xgboost[0]) {
-        const s2 = el("span");
-        s2.appendChild(document.createTextNode("Top XGB: "));
-        s2.appendChild(el("strong", null, importances.xgboost[0].name));
-        footer.appendChild(s2);
-      }
+    const maxImp = Math.max(0.1, ...entries.map((e) => e.importance));
+    const axisMax = Math.ceil(maxImp * 10) / 10;
+
+    const width = 660;
+    const rowH = 26;
+    const padLeft = 195;
+    const padRight = 64;
+    const padTop = 14;
+    const padBottom = 30;
+    const plotW = width - padLeft - padRight;
+    const plotH = entries.length * rowH;
+    const height = padTop + plotH + padBottom;
+
+    const svg = svgEl("svg", {
+      class: "chart-svg",
+      viewBox: `0 0 ${width} ${height}`,
+      role: "img",
+      "aria-label": "Top fitted feature importances bar chart starting at zero",
+    });
+
+    const tickSteps = 4;
+    for (let i = 0; i <= tickSteps; i += 1) {
+      const val = (axisMax * i) / tickSteps;
+      const x = padLeft + (val / axisMax) * plotW;
+      svg.appendChild(
+        svgEl("line", {
+          x1: x.toFixed(1),
+          y1: padTop,
+          x2: x.toFixed(1),
+          y2: padTop + plotH,
+          class: i === 0 ? "grid-line grid-baseline" : "grid-line",
+        })
+      );
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: x.toFixed(1),
+            y: height - 8,
+            "text-anchor": "middle",
+            class: "axis-label",
+          },
+          val.toFixed(2)
+        )
+      );
+    }
+
+    entries.forEach((entry, idx) => {
+      const cy = padTop + idx * rowH + rowH / 2;
+      const barH = 16;
+      const barW = Math.max(2, (entry.importance / axisMax) * plotW);
+      const prefix = keys.length > 1 ? (entry.modelKey === "random_forest" ? "RF: " : "XGB: ") : "";
+
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: padLeft - 8,
+            y: (cy + 4).toFixed(1),
+            "text-anchor": "end",
+            class: "axis-label",
+          },
+          `${prefix}${entry.name}`
+        )
+      );
+
+      const rect = svgEl("rect", {
+        x: padLeft,
+        y: (cy - barH / 2).toFixed(1),
+        width: barW.toFixed(1),
+        height: barH,
+        rx: 2,
+        fill: entry.modelKey === "random_forest" ? "var(--chart-1)" : "var(--chart-3)",
+        class: "svg-bar",
+        tabindex: "0",
+        role: "graphics-symbol",
+        "aria-label": `${entry.modelLabel} rank ${entry.rank} ${entry.name}: ${entry.importance.toFixed(4)}`,
+      });
+      attachTipEvents(
+        rect,
+        tooltip,
+        wrap,
+        `${entry.modelLabel} · #${entry.rank} ${entry.name}: ${entry.importance.toFixed(4)}`
+      );
+      svg.appendChild(rect);
+
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: (padLeft + barW + 6).toFixed(1),
+            y: (cy + 4).toFixed(1),
+            class: "bar-value-label",
+          },
+          entry.importance.toFixed(4)
+        )
+      );
+    });
+
+    wrap.insertBefore(svg, tooltip);
+
+    if (tbody) {
+      tbody.innerHTML = "";
+      keys.forEach((mKey) => {
+        (importances[mKey] || []).slice(0, 8).forEach((item, rank) => {
+          const tr = el("tr");
+          tr.appendChild(el("th", { scope: "row" }, labels[mKey] || mKey));
+          tr.appendChild(el("td", null, String(rank + 1)));
+          const featTd = el("td");
+          featTd.appendChild(el("code", null, item.name));
+          tr.appendChild(featTd);
+          tr.appendChild(el("td", null, Number(item.importance).toFixed(4)));
+          tbody.appendChild(tr);
+        });
+      });
     }
   }
 
@@ -653,39 +848,30 @@
       tr.appendChild(el("td", null, Number(row["F1-score"]).toFixed(6)));
       tr.appendChild(el("td", null, Number(row["False Positive Rate"]).toFixed(6)));
       tr.appendChild(el("td", null, Number(row["ROC-AUC"]).toFixed(6)));
-      tr.appendChild(
-        el(
-          "td",
-          null,
-          `${formatInt(row.TN)} / ${formatInt(row.FP)} / ${formatInt(row.FN)} / ${formatInt(row.TP)}`
-        )
-      );
       tbody.appendChild(tr);
     });
   }
 
   function renderAll(data) {
     state.data = data;
-    const grid = document.getElementById("analytics-grid");
-    const detailsCard = document.getElementById("exact-details-card");
+    const sections = document.getElementById("research-sections");
     const emptyState = document.getElementById("results-empty-state");
     const sourceBadge = document.getElementById("results-source-note");
 
     if (!data || !data.has_comparison) {
-      if (grid) grid.hidden = true;
-      if (detailsCard) detailsCard.hidden = true;
+      if (sections) sections.hidden = true;
       if (emptyState) emptyState.hidden = false;
       return;
     }
 
     if (emptyState) emptyState.hidden = true;
-    if (grid) grid.hidden = false;
-    if (detailsCard) detailsCard.hidden = false;
+    if (sections) sections.hidden = false;
     if (sourceBadge && data.source_file) {
-      sourceBadge.textContent = `Loaded live from outputs/${data.source_file}`;
+      sourceBadge.textContent = `Source: outputs/${data.source_file}`;
     }
 
     renderComparisonCard(data);
+    renderErrorCountsCard(data);
     renderFprAucCard(data);
     renderConfusionMatricesCard(data);
     renderFeatureImportanceCard(data);
@@ -693,17 +879,6 @@
   }
 
   function wireControls() {
-    document.querySelectorAll("[data-example-url]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const input = document.getElementById("url-input");
-        const example = btn.getAttribute("data-example-url");
-        if (input && !input.disabled && example) {
-          input.value = example;
-          input.focus();
-        }
-      });
-    });
-
     document.querySelectorAll("[data-metric-btn]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.selectedMetric = btn.getAttribute("data-metric-btn") || "all";
@@ -736,7 +911,9 @@
 
     window.addEventListener("resize", () => {
       hideTooltip(document.getElementById("comparison-tooltip"));
+      hideTooltip(document.getElementById("error-counts-tooltip"));
       hideTooltip(document.getElementById("fpr-tooltip"));
+      hideTooltip(document.getElementById("fi-tooltip"));
     });
   }
 
@@ -744,9 +921,7 @@
     const loadingBox = document.getElementById("results-loading-state");
     const errorBox = document.getElementById("results-error-state");
     const section = document.getElementById("results");
-    if (loadingBox && (!state.data)) {
-      loadingBox.hidden = false;
-    }
+    if (loadingBox && !state.data) loadingBox.hidden = false;
     if (section) section.setAttribute("aria-busy", "true");
 
     try {
@@ -762,7 +937,7 @@
       renderAll(payload);
     } catch (err) {
       if (errorBox) {
-        errorBox.textContent = `Unable to load analytics from /api/results (${err.message}).`;
+        errorBox.textContent = `Unable to load research metrics from /api/results (${err.message}).`;
         errorBox.hidden = false;
       }
     } finally {
@@ -773,7 +948,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     wireControls();
-    if (document.getElementById("results")) {
+    if (document.getElementById("research-sections")) {
       loadResultsFromApi();
     }
   });
