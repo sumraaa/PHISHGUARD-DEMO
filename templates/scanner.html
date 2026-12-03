@@ -10,7 +10,7 @@
     <h1 id="scan-heading" class="page-title">Check a link</h1>
     <p class="lead">
       Reads the URL text only and never visits, resolves, or opens the link. Accepts
-      <code>http://</code> and <code>https://</code> URLs with a valid hostname.
+      <code>http://</code> or <code>https://</code> URLs and valid hostnames (normalized to <code>https://</code> before analysis).
     </p>
   </div>
 
@@ -23,7 +23,7 @@
     novalidate
   >
     <div class="field">
-      <label for="url-input">Paste an HTTP or HTTPS link to check</label>
+      <label for="url-input">Paste a URL or hostname to check</label>
       <div class="url-input-row">
         <input
           id="url-input"

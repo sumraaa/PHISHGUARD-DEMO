@@ -34,7 +34,7 @@
     });
   }
 
-  function validateHostPort(hostport) {
+  function validateHostPort(hostport, requireDomainTld) {
     if (!hostport) {
       return "URL is missing a hostname.";
     }
@@ -123,12 +123,22 @@
       }
     }
 
+    if (requireDomainTld) {
+      if (labels.length < 2) {
+        return "Incomplete URL or hostname. Enter a full domain like example.com or a complete http:// or https:// URL.";
+      }
+      const tld = labels[labels.length - 1];
+      if (tld.length < 2 || !/\p{L}/u.test(tld)) {
+        return "URL hostname has an incomplete top-level domain.";
+      }
+    }
+
     return null;
   }
 
   function validateUrlInput(rawUrl) {
     if (typeof rawUrl !== "string") {
-      return "Please enter a URL starting with http:// or https://.";
+      return "Please enter a URL or domain name (for example, example.com or https://example.com).";
     }
     if (hasControlOrDelChar(rawUrl)) {
       return "URL contains invalid control or newline characters.";
@@ -136,7 +146,7 @@
 
     const cleaned = rawUrl.trim();
     if (!cleaned) {
-      return "Please enter a non-empty URL starting with http:// or https://.";
+      return "Please enter a non-empty URL or domain name.";
     }
     if (/\s/.test(cleaned)) {
       return "URL cannot contain spaces or whitespace characters.";
@@ -146,23 +156,40 @@
     }
 
     const schemeMatch = SCHEME_WITH_SLASHES_RE.exec(cleaned);
-    if (!schemeMatch) {
+    let afterScheme = cleaned;
+    let normalized = cleaned;
+    let requireDomainTld = false;
+
+    if (schemeMatch) {
+      const scheme = schemeMatch[1].toLowerCase();
+      if (!ALLOWED_SCHEMES.has(scheme)) {
+        return `Unsupported scheme '${scheme}://'. Only http:// and https:// URLs are supported.`;
+      }
+      afterScheme = schemeMatch[2];
+    } else {
       if (
         KNOWN_OTHER_SCHEME_RE.test(cleaned) ||
         /^https?:\//i.test(cleaned) ||
-        cleaned.startsWith("://")
+        cleaned.startsWith("://") ||
+        cleaned.startsWith("//")
       ) {
-        return "Unsupported or malformed URL scheme. Only http:// and https:// URLs are supported.";
+        return "Unsupported or malformed URL scheme. Only http:// and https:// URLs or bare hostnames are supported.";
       }
-      return "Please enter a complete URL starting with http:// or https://.";
+      const candidateAuthority = cleaned.split(/[/?#]/, 1)[0];
+      if (candidateAuthority.includes(":") && !candidateAuthority.startsWith("[")) {
+        const colonIdx = candidateAuthority.indexOf(":");
+        const maybePort = candidateAuthority.slice(colonIdx + 1);
+        if (!/^\d+$/.test(maybePort)) {
+          return "Unsupported or malformed URL scheme or port.";
+        }
+      }
+      normalized = `https://${cleaned}`;
+      if (normalized.length > MAX_URL_LENGTH) {
+        return `URL exceeds maximum supported length of ${MAX_URL_LENGTH} characters.`;
+      }
+      requireDomainTld = true;
     }
 
-    const scheme = schemeMatch[1].toLowerCase();
-    if (!ALLOWED_SCHEMES.has(scheme)) {
-      return `Unsupported scheme '${scheme}://'. Only http:// and https:// URLs are supported.`;
-    }
-
-    const afterScheme = schemeMatch[2];
     const authority = afterScheme.split(/[/?#]/, 1)[0];
     if (authority.includes("\\")) {
       return "URL contains an invalid backslash in the hostname.";
@@ -173,6 +200,9 @@
 
     let hostport = authority;
     if (authority.includes("@")) {
+      if (!schemeMatch) {
+        return "Include http:// or https:// explicitly when specifying '@' in the authority, or enter a domain name.";
+      }
       const atIdx = authority.lastIndexOf("@");
       const userinfo = authority.slice(0, atIdx);
       hostport = authority.slice(atIdx + 1);
@@ -181,16 +211,16 @@
       }
     }
 
-    const hostErr = validateHostPort(hostport);
+    const hostErr = validateHostPort(hostport, requireDomainTld);
     if (hostErr) {
       return hostErr;
     }
 
     try {
-      const parsed = new URL(cleaned);
+      const parsed = new URL(normalized);
       const parsedScheme = parsed.protocol.replace(/:$/, "").toLowerCase();
       if (!ALLOWED_SCHEMES.has(parsedScheme) || !parsed.hostname) {
-        return "URL must use http:// or https:// with a valid hostname.";
+        return "URL must resolve to http:// or https:// with a valid hostname.";
       }
     } catch (_) {
       return "URL has a malformed host or port.";

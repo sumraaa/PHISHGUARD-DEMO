@@ -95,11 +95,12 @@
         ? "Do not enter passwords, personal details, or card numbers. If you need this service, open a new tab and type the organisation's address yourself."
         : "This checks the URL text only and cannot confirm a site is safe. Always check the domain carefully before signing in or entering sensitive details.";
     }
-    if (urlHidden && typeof result.url === "string") {
-      urlHidden.value = result.url;
+    const rawSubmitted = typeof result.submitted_url === "string" ? result.submitted_url : result.url;
+    if (urlHidden && typeof rawSubmitted === "string") {
+      urlHidden.value = rawSubmitted;
     }
-    if (submittedUrlText && typeof result.url === "string") {
-      submittedUrlText.textContent = result.url;
+    if (submittedUrlText && typeof rawSubmitted === "string") {
+      submittedUrlText.textContent = rawSubmitted;
     }
     if (selectedModelText) {
       selectedModelText.textContent = modelName;
@@ -211,6 +212,126 @@
         })
       );
     }
+
+    if (result.url_profile && typeof result.url_profile === "object") {
+      const p = result.url_profile;
+      const normEl = document.getElementById("profile-normalized-url");
+      const schemeEl = document.getElementById("profile-scheme");
+      const hostEl = document.getElementById("profile-hostname");
+      const pathEl = document.getElementById("profile-path");
+      const qCountEl = document.getElementById("profile-query-count");
+      const lenEl = document.getElementById("profile-url-length");
+
+      if (normEl) normEl.textContent = p.normalized_url || "";
+      if (schemeEl) schemeEl.textContent = p.scheme || "";
+      if (hostEl) hostEl.textContent = p.hostname || "";
+      if (pathEl) pathEl.textContent = p.path ? p.path : "(none)";
+      if (qCountEl) qCountEl.textContent = String(p.query_parameter_count ?? "");
+      if (lenEl) lenEl.textContent = `${p.url_length ?? 0} chars`;
+    }
+
+    if (result.feature_stats && typeof result.feature_stats === "object") {
+      const stats = result.feature_stats;
+      const urlLenEl = document.getElementById("stats-url-length");
+      if (urlLenEl) urlLenEl.textContent = stats.url_length_display || "";
+
+      if (stats.segments) {
+        const seg = stats.segments;
+        const segSvg = document.getElementById("stats-seg-svg");
+        const hostRect = document.getElementById("stats-seg-host-rect");
+        const pathRect = document.getElementById("stats-seg-path-rect");
+        const queryRect = document.getElementById("stats-seg-query-rect");
+        const hostTxt = document.getElementById("stats-seg-host-text");
+        const pathTxt = document.getElementById("stats-seg-path-text");
+        const queryTxt = document.getElementById("stats-seg-query-text");
+
+        if (segSvg) {
+          segSvg.setAttribute(
+            "aria-label",
+            `URL length ${stats.url_length_display}: host ${seg.host_len} chars, path ${seg.path_len} chars, query ${seg.query_len} chars`
+          );
+        }
+        if (hostRect) {
+          hostRect.setAttribute("x", String(seg.host_x_svg));
+          hostRect.setAttribute("width", String(seg.host_w_svg));
+        }
+        if (pathRect) {
+          pathRect.setAttribute("x", String(seg.path_x_svg));
+          pathRect.setAttribute("width", String(seg.path_w_svg));
+        }
+        if (queryRect) {
+          queryRect.setAttribute("x", String(seg.query_x_svg));
+          queryRect.setAttribute("width", String(seg.query_w_svg));
+        }
+        if (hostTxt) hostTxt.textContent = `${seg.host_len} chars`;
+        if (pathTxt) pathTxt.textContent = `${seg.path_len} chars`;
+        if (queryTxt) queryTxt.textContent = `${seg.query_len} chars`;
+      }
+
+      const ratiosList = document.getElementById("stats-ratios-list");
+      if (ratiosList && Array.isArray(stats.ratio_items)) {
+        ratiosList.replaceChildren(
+          ...stats.ratio_items.map((item) => {
+            const row = document.createElement("div");
+            row.className = "stat-bar-row";
+            const head = document.createElement("div");
+            head.className = "stat-bar-head";
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = `${item.label} `;
+            const srcSpan = document.createElement("span");
+            srcSpan.className = "stat-source";
+            srcSpan.textContent = `(${item.feature_source})`;
+            labelSpan.append(srcSpan);
+            const valStrong = document.createElement("strong");
+            valStrong.textContent = item.display_value;
+            head.append(labelSpan, valStrong);
+
+            const meter = document.createElement("progress");
+            meter.className = "prob-meter stat-meter-ratio";
+            meter.max = 100;
+            meter.value = Number(item.bar_pct);
+            meter.setAttribute("aria-label", `${item.label} ${item.display_value}`);
+            row.append(head, meter);
+            return row;
+          })
+        );
+      }
+
+      const countsList = document.getElementById("stats-counts-list");
+      if (countsList && Array.isArray(stats.count_items)) {
+        countsList.replaceChildren(
+          ...stats.count_items.map((item) => {
+            const row = document.createElement("div");
+            row.className = "stat-bar-row";
+            const head = document.createElement("div");
+            head.className = "stat-bar-head";
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = `${item.label} `;
+            const srcSpan = document.createElement("span");
+            srcSpan.className = "stat-source";
+            srcSpan.textContent = `(${item.feature_name})`;
+            labelSpan.append(srcSpan);
+            const valStrong = document.createElement("strong");
+            valStrong.textContent = item.display_value;
+            head.append(labelSpan, valStrong);
+
+            const meter = document.createElement("progress");
+            meter.className = "prob-meter stat-meter-count";
+            meter.max = Number(stats.max_count_scale || 1);
+            meter.value = Number(item.value);
+            meter.setAttribute("aria-label", `${item.label} ${item.display_value}`);
+            row.append(head, meter);
+            return row;
+          })
+        );
+      }
+
+      const scaleNote = document.getElementById("stats-scale-note");
+      if (scaleNote) {
+        scaleNote.textContent =
+          `Ratio bars use 0%–100% of total URL characters. Count bars are scaled to the maximum shown count (${stats.max_count_scale}) in this URL.`;
+      }
+    }
   }
 
   function initAnalysis() {
@@ -281,7 +402,7 @@
         lastConfirmedModel = payload.model_key || targetModel;
         modelSelect.value = lastConfirmedModel;
         updateResultDom(payload);
-        syncStoredScan(payload.url || urlHidden.value, lastConfirmedModel);
+        syncStoredScan(payload.submitted_url || urlHidden.value, lastConfirmedModel);
 
         if (statusEl) {
           statusEl.textContent = `Updated with ${payload.model_name || optionLabel}.`;

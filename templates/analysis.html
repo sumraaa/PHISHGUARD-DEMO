@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}URL check result — PHISHGUARD{% endblock %}
-{% block main_class %}reading-shell{% endblock %}
+{% block main_class %}analysis-shell{% endblock %}
 
 {% block content %}
 <section id="analysis-card" class="card analysis-card" aria-labelledby="verdict-heading">
@@ -45,41 +45,41 @@
     </div>
   </div>
 
-  <form
-    id="model-switch-form"
-    class="model-switch-bar"
-    method="post"
-    action="{{ url_for('analysis') }}"
-  >
-    <input type="hidden" id="analysis-url-hidden" name="url" value="{{ result.url }}">
-    <div class="field model-switch-field">
-      <label for="analysis-model-select">Compare another saved model on this URL</label>
-      <div class="model-switch-controls">
-        <select id="analysis-model-select" name="model">
-          {% for key, label in artifacts.model_labels.items() %}
-          <option value="{{ key }}" {% if key == result.model_key %}selected{% endif %}>
-            {{ label }}
-          </option>
-          {% endfor %}
-        </select>
-        <button type="submit" id="rerun-model-btn" class="btn btn-secondary">Update result</button>
+  <div class="analysis-summary-strip">
+    <div class="meta-row meta-url-card">
+      <div class="meta-url-header">
+        <span class="meta-label">Submitted URL (plain text, never opened)</span>
+        <span class="meta-model-badge">Selected: <strong id="selected-model-text">{{ result.model_name }}</strong></span>
       </div>
-    </div>
-    <p id="analysis-switch-status" class="switch-status" role="status" aria-live="polite" hidden></p>
-    <div id="analysis-switch-error" class="field-error" role="alert" hidden></div>
-  </form>
-
-  <div class="analysis-meta">
-    <div class="meta-row">
-      <span class="meta-label">Submitted URL (plain text, never opened)</span>
-      <code id="submitted-url-text" class="url-readout">{{ result.url }}</code>
+      <code id="submitted-url-text" class="url-readout">{{ result.submitted_url if result.submitted_url is defined else result.url }}</code>
     </div>
 
-    <div class="meta-row">
-      <span class="meta-label">Selected model</span>
-      <strong id="selected-model-text">{{ result.model_name }}</strong>
-    </div>
+    <form
+      id="model-switch-form"
+      class="model-switch-bar"
+      method="post"
+      action="{{ url_for('analysis') }}"
+    >
+      <input type="hidden" id="analysis-url-hidden" name="url" value="{{ result.submitted_url if result.submitted_url is defined else result.url }}">
+      <div class="field model-switch-field">
+        <label for="analysis-model-select">Compare another saved model on this URL</label>
+        <div class="model-switch-controls">
+          <select id="analysis-model-select" name="model">
+            {% for key, label in artifacts.model_labels.items() %}
+            <option value="{{ key }}" {% if key == result.model_key %}selected{% endif %}>
+              {{ label }}
+            </option>
+            {% endfor %}
+          </select>
+          <button type="submit" id="rerun-model-btn" class="btn btn-secondary">Update result</button>
+        </div>
+      </div>
+      <p id="analysis-switch-status" class="switch-status" role="status" aria-live="polite" hidden></p>
+      <div id="analysis-switch-error" class="field-error" role="alert" hidden></div>
+    </form>
+  </div>
 
+  <div class="analysis-columns">
     {% set has_probs = result.probabilities is defined and result.probabilities %}
     {% set phish_pct = (result.probabilities.phishing * 100) if has_probs else 0.0 %}
     {% set legit_pct = (result.probabilities.legitimate * 100) if has_probs else 0.0 %}
@@ -97,6 +97,7 @@
             id="prob-svg"
             class="prob-svg"
             viewBox="0 0 400 26"
+            preserveAspectRatio="none"
             role="img"
             aria-label="{{ ('Model output probabilities: Phishing ' ~ '%.2f'|format(phish_pct) ~ '%, Legitimate ' ~ '%.2f'|format(legit_pct) ~ '%') if has_probs else 'Model output probabilities unavailable' }}"
           >
@@ -175,35 +176,145 @@
         The selected model did not return class probability estimates.
       </p>
     </div>
+
+    <section class="signals-block" aria-labelledby="signals-heading">
+      <h2 id="signals-heading">URL signals the model used</h2>
+      <p class="signals-caveat">
+        <span id="signals-model-name">{{ result.model_name }}</span> evaluates all 22 URL-only lexical and structural features together.
+        These values are inputs the model considered—not standalone causal reasons for this verdict.
+        HTTPS, a familiar-looking domain, or any single signal alone does not prove a destination is safe or unsafe.
+      </p>
+
+      {% if result.signal_highlights %}
+      <div id="signal-highlights-grid" class="signals-highlights-grid">
+        {% for item in result.signal_highlights %}
+        <div class="signal-item">
+          <span class="signal-item-label">{{ item.label }}</span>
+          <strong class="signal-item-value">{{ item.value }}</strong>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if result.explanation %}
+      <ul id="signals-list" class="signals-list">
+        {% for note in result.explanation %}
+        <li>{{ note }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
   </div>
 
-  <section class="signals-block" aria-labelledby="signals-heading">
-    <h2 id="signals-heading">URL signals the model used</h2>
-    <p class="signals-caveat">
-      <span id="signals-model-name">{{ result.model_name }}</span> evaluates all 22 URL-only lexical and structural features together.
-      These values are inputs the model considered—not standalone causal reasons for this verdict.
-      HTTPS, a familiar-looking domain, or any single signal alone does not prove a destination is safe or unsafe.
-    </p>
-
-    {% if result.signal_highlights %}
-    <div id="signal-highlights-grid" class="signals-highlights-grid">
-      {% for item in result.signal_highlights %}
-      <div class="signal-item">
-        <span class="signal-item-label">{{ item.label }}</span>
-        <strong class="signal-item-value">{{ item.value }}</strong>
+  {% if result.url_profile and result.feature_stats %}
+  <div class="analysis-profile-columns">
+    <section id="url-profile-section" class="profile-card" aria-labelledby="url-profile-heading">
+      <div class="section-card-head">
+        <h2 id="url-profile-heading">URL profile</h2>
+        <p class="section-card-sub">Normalized URL structure inspected from text only (never visited or fetched).</p>
       </div>
-      {% endfor %}
-    </div>
-    {% endif %}
+      <dl class="url-profile-grid">
+        <div class="profile-row profile-row-wide">
+          <dt>Normalized URL</dt>
+          <dd><code id="profile-normalized-url" class="url-readout">{{ result.url_profile.normalized_url }}</code></dd>
+        </div>
+        <div class="profile-row">
+          <dt>Scheme</dt>
+          <dd id="profile-scheme">{{ result.url_profile.scheme }}</dd>
+        </div>
+        <div class="profile-row">
+          <dt>Hostname</dt>
+          <dd><code id="profile-hostname" class="url-readout">{{ result.url_profile.hostname }}</code></dd>
+        </div>
+        <div class="profile-row">
+          <dt>Path</dt>
+          <dd><code id="profile-path" class="url-readout">{{ result.url_profile.path if result.url_profile.path else '(none)' }}</code></dd>
+        </div>
+        <div class="profile-row">
+          <dt>Query-parameter count</dt>
+          <dd id="profile-query-count">{{ result.url_profile.query_parameter_count }}</dd>
+        </div>
+        <div class="profile-row">
+          <dt>Total URL length</dt>
+          <dd id="profile-url-length">{{ result.url_profile.url_length }} chars</dd>
+        </div>
+      </dl>
+    </section>
 
-    {% if result.explanation %}
-    <ul id="signals-list" class="signals-list">
-      {% for note in result.explanation %}
-      <li>{{ note }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-  </section>
+    <section id="url-stats-section" class="profile-card" aria-labelledby="url-stats-heading">
+      <div class="section-card-head">
+        <h2 id="url-stats-heading">URL features used by the model</h2>
+        <p class="section-card-sub">
+          Input measurements from the shared 22-feature extractor—not a safety score or standalone explanation for the verdict.
+        </p>
+      </div>
+
+      {% set stats = result.feature_stats %}
+      {% set seg = stats.segments %}
+      <div class="stats-group">
+        <div class="stat-bar-head">
+          <span>URL length (segment shares)</span>
+          <strong id="stats-url-length">{{ stats.url_length_display }}</strong>
+        </div>
+        <svg
+          id="stats-seg-svg"
+          class="stat-seg-svg"
+          viewBox="0 0 400 18"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="URL length {{ stats.url_length_display }}: host {{ seg.host_len }} chars, path {{ seg.path_len }} chars, query {{ seg.query_len }} chars"
+        >
+          <rect x="0" y="2" width="400" height="14" rx="4" class="prob-svg-track"/>
+          <rect id="stats-seg-host-rect" x="{{ seg.host_x_svg }}" y="2" width="{{ seg.host_w_svg }}" height="14" rx="4" class="seg-fill-host"/>
+          <rect id="stats-seg-path-rect" x="{{ seg.path_x_svg }}" y="2" width="{{ seg.path_w_svg }}" height="14" rx="4" class="seg-fill-path"/>
+          <rect id="stats-seg-query-rect" x="{{ seg.query_x_svg }}" y="2" width="{{ seg.query_w_svg }}" height="14" rx="4" class="seg-fill-query"/>
+        </svg>
+        <div class="stat-seg-legend">
+          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-host" aria-hidden="true"></span><span>Host: <strong id="stats-seg-host-text">{{ seg.host_len }} chars</strong></span></span>
+          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-path" aria-hidden="true"></span><span>Path: <strong id="stats-seg-path-text">{{ seg.path_len }} chars</strong></span></span>
+          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-query" aria-hidden="true"></span><span>Query: <strong id="stats-seg-query-text">{{ seg.query_len }} chars</strong></span></span>
+        </div>
+      </div>
+
+      <div id="stats-ratios-list" class="stats-bars-grid">
+        {% for item in stats.ratio_items %}
+        <div class="stat-bar-row">
+          <div class="stat-bar-head">
+            <span>{{ item.label }} <span class="stat-source">({{ item.feature_source }})</span></span>
+            <strong>{{ item.display_value }}</strong>
+          </div>
+          <progress
+            class="prob-meter stat-meter-ratio"
+            max="100"
+            value="{{ item.bar_pct }}"
+            aria-label="{{ item.label }} {{ item.display_value }}"
+          ></progress>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div id="stats-counts-list" class="stats-bars-grid">
+        {% for item in stats.count_items %}
+        <div class="stat-bar-row">
+          <div class="stat-bar-head">
+            <span>{{ item.label }} <span class="stat-source">({{ item.feature_name }})</span></span>
+            <strong>{{ item.display_value }}</strong>
+          </div>
+          <progress
+            class="prob-meter stat-meter-count"
+            max="{{ stats.max_count_scale }}"
+            value="{{ item.value }}"
+            aria-label="{{ item.label }} {{ item.display_value }}"
+          ></progress>
+        </div>
+        {% endfor %}
+      </div>
+      <p id="stats-scale-note" class="stat-scale-note">
+        Ratio bars use 0%–100% of total URL characters. Count bars are scaled to the maximum shown count ({{ stats.max_count_scale }}) in this URL.
+      </p>
+    </section>
+  </div>
+  {% endif %}
 
   {% if result.features %}
   <details class="features-details">

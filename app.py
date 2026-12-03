@@ -29,7 +29,7 @@ from flask import (
     url_for,
 )
 
-from phishguard.features import FEATURE_NAMES, extract_url_features
+from phishguard.features import FEATURE_NAMES, extract_url_features, parse_url_safely
 
 MAX_URL_LENGTH = 4096
 ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
@@ -315,7 +315,7 @@ def _is_valid_hostname_label(label: str) -> bool:
     return all(ch.isalnum() or ch == "-" for ch in label)
 
 
-def _validate_hostport(hostport: str) -> str | None:
+def _validate_hostport(hostport: str, *, require_domain_tld: bool = False) -> str | None:
     """Validate authority host and optional port; return an error message or None."""
     if not hostport:
         return "URL is missing a hostname."
@@ -378,20 +378,27 @@ def _validate_hostport(hostport: str) -> str | None:
     if not all(_is_valid_hostname_label(label) for label in labels):
         return "URL contains an invalid character or empty label in the hostname."
 
+    if require_domain_tld:
+        if len(labels) < 2:
+            return "Incomplete URL or hostname. Enter a full domain like example.com or a complete http:// or https:// URL."
+        tld = labels[-1]
+        if len(tld) < 2 or not any(ch.isalpha() for ch in tld):
+            return "URL hostname has an incomplete top-level domain."
+
     return None
 
 
 def validate_url_input(raw_url: str | None) -> tuple[str | None, str | None]:
-    """Validate http/https URL syntax purely from text without any network calls."""
+    """Validate URL or bare hostname syntax locally and normalize schemeless hosts to https://."""
     if raw_url is None:
-        return None, "Please enter a URL starting with http:// or https://."
+        return None, "Please enter a URL or domain name (for example, example.com or https://example.com)."
 
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_url):
         return None, "URL contains invalid control or newline characters."
 
     cleaned = raw_url.strip()
     if not cleaned:
-        return None, "Please enter a non-empty URL starting with http:// or https://."
+        return None, "Please enter a non-empty URL or domain name."
 
     if any(ch.isspace() for ch in cleaned):
         return None, "URL cannot contain spaces or whitespace characters."
@@ -400,16 +407,27 @@ def validate_url_input(raw_url: str | None) -> tuple[str | None, str | None]:
         return None, f"URL exceeds maximum supported length of {MAX_URL_LENGTH} characters."
 
     scheme_match = _SCHEME_WITH_SLASHES_RE.match(cleaned)
-    if scheme_match is None:
-        if _KNOWN_OTHER_SCHEME_RE.match(cleaned) or cleaned.lower().startswith(("http:/", "https:/", "://")):
-            return None, "Unsupported or malformed URL scheme. Only http:// and https:// URLs are supported."
-        return None, "Please enter a complete URL starting with http:// or https://."
+    if scheme_match is not None:
+        scheme = scheme_match.group(1).lower()
+        if scheme not in ALLOWED_SCHEMES:
+            return None, f"Unsupported scheme '{scheme}://'. Only http:// and https:// URLs are supported."
+        after_scheme = scheme_match.group(2)
+        normalized = cleaned
+        require_domain_tld = False
+    else:
+        if _KNOWN_OTHER_SCHEME_RE.match(cleaned) or cleaned.lower().startswith(("http:/", "https:/", "://", "//")):
+            return None, "Unsupported or malformed URL scheme. Only http:// and https:// URLs or bare hostnames are supported."
+        candidate_authority = re.split(r"[/?#]", cleaned, maxsplit=1)[0]
+        if ":" in candidate_authority and not candidate_authority.startswith("["):
+            _, _, maybe_port = candidate_authority.partition(":")
+            if not (maybe_port and maybe_port.isascii() and maybe_port.isdigit()):
+                return None, "Unsupported or malformed URL scheme or port."
+        after_scheme = cleaned
+        normalized = f"https://{cleaned}"
+        if len(normalized) > MAX_URL_LENGTH:
+            return None, f"URL exceeds maximum supported length of {MAX_URL_LENGTH} characters."
+        require_domain_tld = True
 
-    scheme = scheme_match.group(1).lower()
-    if scheme not in ALLOWED_SCHEMES:
-        return None, f"Unsupported scheme '{scheme}://'. Only http:// and https:// URLs are supported."
-
-    after_scheme = scheme_match.group(2)
     authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
     if "\\" in authority:
         return None, "URL contains an invalid backslash in the hostname."
@@ -417,27 +435,29 @@ def validate_url_input(raw_url: str | None) -> tuple[str | None, str | None]:
         return None, "URL is missing a hostname."
 
     if "@" in authority:
+        if scheme_match is None:
+            return None, "Include http:// or https:// explicitly when specifying '@' in the authority, or enter a domain name."
         userinfo, _, hostport = authority.rpartition("@")
         if "@" in userinfo or not hostport:
             return None, "URL contains a malformed authority or missing hostname."
     else:
         hostport = authority
 
-    host_error = _validate_hostport(hostport)
+    host_error = _validate_hostport(hostport, require_domain_tld=require_domain_tld)
     if host_error is not None:
         return None, host_error
 
     try:
-        parsed = urlsplit(cleaned)
+        parsed = urlsplit(normalized)
         parsed_host = parsed.hostname
         _ = parsed.port
     except ValueError:
         return None, "URL has a malformed host or port."
 
     if parsed.scheme.lower() not in ALLOWED_SCHEMES or not parsed_host:
-        return None, "URL must use http:// or https:// with a valid hostname."
+        return None, "URL must resolve to http:// or https:// with a valid hostname."
 
-    return cleaned, None
+    return normalized, None
 
 
 def build_explanation(feature_map: dict[str, int], predicted_label: str) -> list[str]:
@@ -523,8 +543,114 @@ def build_signal_highlights(feature_map: dict[str, int]) -> list[dict[str, str]]
     ]
 
 
+def build_url_profile(url: str, feature_map: dict[str, int]) -> dict[str, Any]:
+    """Return normalized URL structural components derived from parse_url_safely."""
+    parsed = parse_url_safely(url)
+    return {
+        "normalized_url": parsed.raw_url,
+        "scheme": parsed.scheme,
+        "hostname": parsed.hostname,
+        "path": parsed.path,
+        "query_parameter_count": feature_map["count_query_parameters"],
+        "url_length": feature_map["url_length"],
+    }
+
+
+def build_feature_stats(feature_map: dict[str, int]) -> dict[str, Any]:
+    """Build threshold-free URL statistics directly from the shared 22 features."""
+    url_len = max(feature_map["url_length"], 0)
+    digits = feature_map["count_digits"]
+    specials = feature_map["count_special_chars"]
+    letters = feature_map["count_letters"]
+    subdomains = feature_map["subdomain_count"]
+    query_params = feature_map["count_query_parameters"]
+
+    host_len = feature_map["hostname_length"]
+    path_len = feature_map["path_length"]
+    query_len = feature_map["query_length"]
+
+    digit_ratio_pct = round((digits / url_len) * 100.0, 2) if url_len > 0 else 0.0
+    special_ratio_pct = round((specials / url_len) * 100.0, 2) if url_len > 0 else 0.0
+    letter_ratio_pct = round((letters / url_len) * 100.0, 2) if url_len > 0 else 0.0
+
+    host_share_pct = round((host_len / url_len) * 100.0, 2) if url_len > 0 else 0.0
+    path_share_pct = round((path_len / url_len) * 100.0, 2) if url_len > 0 else 0.0
+    query_share_pct = round((query_len / url_len) * 100.0, 2) if url_len > 0 else 0.0
+
+    max_count = max(subdomains, query_params, 1)
+    subdomain_bar_pct = round((subdomains / max_count) * 100.0, 2)
+    query_bar_pct = round((query_params / max_count) * 100.0, 2)
+
+    return {
+        "url_length": url_len,
+        "url_length_display": f"{url_len} chars",
+        "segments": {
+            "host_len": host_len,
+            "path_len": path_len,
+            "query_len": query_len,
+            "host_share_pct": host_share_pct,
+            "path_share_pct": path_share_pct,
+            "query_share_pct": query_share_pct,
+            "host_x_svg": 0.0,
+            "host_w_svg": round(host_share_pct * 4.0, 2),
+            "path_x_svg": round(host_share_pct * 4.0, 2),
+            "path_w_svg": round(path_share_pct * 4.0, 2),
+            "query_x_svg": round((host_share_pct + path_share_pct) * 4.0, 2),
+            "query_w_svg": round(query_share_pct * 4.0, 2),
+        },
+        "ratio_items": [
+            {
+                "key": "digit_ratio",
+                "label": "Digit ratio",
+                "feature_source": "count_digits / url_length",
+                "count": digits,
+                "value_pct": digit_ratio_pct,
+                "display_value": f"{digit_ratio_pct:.1f}% ({digits} / {url_len})",
+                "bar_pct": digit_ratio_pct,
+            },
+            {
+                "key": "special_char_ratio",
+                "label": "Special-character ratio",
+                "feature_source": "count_special_chars / url_length",
+                "count": specials,
+                "value_pct": special_ratio_pct,
+                "display_value": f"{special_ratio_pct:.1f}% ({specials} / {url_len})",
+                "bar_pct": special_ratio_pct,
+            },
+        ],
+        "count_items": [
+            {
+                "key": "subdomain_count",
+                "label": "Subdomain count",
+                "feature_name": "subdomain_count",
+                "value": subdomains,
+                "display_value": str(subdomains),
+                "sub_detail": "Labels beyond root domain (feature: subdomain_count)",
+                "bar_pct": subdomain_bar_pct,
+            },
+            {
+                "key": "count_query_parameters",
+                "label": "Query-parameter count",
+                "feature_name": "count_query_parameters",
+                "value": query_params,
+                "display_value": str(query_params),
+                "sub_detail": f"Query string length: {query_len} chars (feature: count_query_parameters)",
+                "bar_pct": query_bar_pct,
+            },
+        ],
+        "max_count_scale": max_count,
+        "letter_ratio_pct": letter_ratio_pct,
+        "digit_ratio_pct": digit_ratio_pct,
+        "special_ratio_pct": special_ratio_pct,
+    }
+
+
 def _predict_url(
-    artifacts: LoadedArtifacts, url: str, model_key: str
+    artifacts: LoadedArtifacts,
+    url: str,
+    model_key: str,
+    *,
+    submitted_url: str | None = None,
 ) -> dict[str, Any]:
     """Run feature extraction and model inference using training metadata order."""
     feature_map = extract_url_features(url)
@@ -552,6 +678,7 @@ def _predict_url(
 
     return {
         "url": url,
+        "submitted_url": submitted_url if submitted_url is not None else url,
         "model_key": model_key,
         "model_name": artifacts.model_labels[model_key],
         "predicted_class": predicted_class,
@@ -560,6 +687,8 @@ def _predict_url(
         "probabilities": probabilities,
         "explanation": build_explanation(feature_map, prediction_title),
         "signal_highlights": build_signal_highlights(feature_map),
+        "url_profile": build_url_profile(url, feature_map),
+        "feature_stats": build_feature_stats(feature_map),
         "features": feature_map,
         "disclaimer": SAFETY_DISCLAIMER,
     }
@@ -622,12 +751,18 @@ def create_app(
             return None, validation_error, 400
 
         try:
-            result = _predict_url(current_artifacts, cleaned_url, selected_model)
+            result = _predict_url(
+                current_artifacts,
+                cleaned_url,
+                selected_model,
+                submitted_url=submitted_url,
+            )
         except Exception:  # noqa: BLE001
             return None, "Prediction failed for the selected model. Please try again.", 500
 
         session["last_scan"] = {
             "url": cleaned_url,
+            "submitted_url": submitted_url,
             "model": selected_model,
         }
         return result, None, 200
@@ -742,9 +877,17 @@ def create_app(
         if validation_error or cleaned_saved_url is None:
             return redirect(url_for("index"))
 
+        saved_submitted_url = (
+            saved.get("submitted_url")
+            if isinstance(saved.get("submitted_url"), str)
+            else cleaned_saved_url
+        )
         try:
             result = _predict_url(
-                current_artifacts, cleaned_saved_url, saved["model"]
+                current_artifacts,
+                cleaned_saved_url,
+                saved["model"],
+                submitted_url=saved_submitted_url,
             )
         except Exception:  # noqa: BLE001
             return redirect(url_for("index"))
@@ -840,7 +983,17 @@ def create_app(
         if validation_error or cleaned_url is None:
             return jsonify({"error": validation_error}), 400
 
-        return jsonify(_predict_url(current_artifacts, cleaned_url, model_key)), 200
+        return (
+            jsonify(
+                _predict_url(
+                    current_artifacts,
+                    cleaned_url,
+                    model_key,
+                    submitted_url=raw_url,
+                )
+            ),
+            200,
+        )
 
     @app.get("/health")
     def health() -> tuple[Any, int]:
