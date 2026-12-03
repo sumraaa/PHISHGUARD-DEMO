@@ -1,0 +1,33 @@
+# Environments & secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.venv/
+venv/
+env/
+
+# Python caches & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Datasets, research documents & generated model/plot outputs
+*.csv
+*.pdf
+*.xlsx
+*.xls
+*.zip
+outputs/
+
+# Logs, temporary & OS files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
