@@ -11,6 +11,7 @@ import ipaddress
 import json
 import re
 import secrets
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -196,13 +197,163 @@ def load_research_results(
             "comparison_lead_note": comparison_lead_note,
         }
 
+    # Build request-time view structures matching the research layout without hardcoded values
+    metric_table: list[dict[str, Any]] = []
+    error_chart: dict[str, Any] = {}
+    fpr_bars: list[dict[str, Any]] = []
+    confusion_cards: list[dict[str, Any]] = []
+
+    if comparison_rows:
+        metric_specs = [
+            ("Accuracy", "Accuracy", "float5", "max"),
+            ("Precision", "Precision", "float5", "max"),
+            ("Recall", "Recall", "float5", "max"),
+            ("F1-score", "F1-score", "float5", "max"),
+            ("False-positive rate", "False Positive Rate", "pct3", "min"),
+            ("ROC-AUC", "ROC-AUC", "float5", "max"),
+        ]
+        for label, key, fmt_kind, goal in metric_specs:
+            vals = [float(r.get(key, 0.0)) for r in comparison_rows]
+            best_val = max(vals) if goal == "max" else min(vals)
+            cells = []
+            for v in vals:
+                display = f"{v * 100:.3f}%" if fmt_kind == "pct3" else f"{v:.5f}"
+                cells.append({"display": display, "is_best": v == best_val})
+            metric_table.append({"label": label, "cells": cells})
+
+        # Grouped bar SVG geometry for FP & FN (counts start at 0)
+        raw_max_err = max(
+            [int(r.get("FP", 0)) for r in comparison_rows]
+            + [int(r.get("FN", 0)) for r in comparison_rows]
+            + [1]
+        )
+        step_unit = 25 if raw_max_err <= 200 else 50
+        y_max = max(100 if raw_max_err <= 100 else ((raw_max_err + step_unit - 1) // step_unit) * step_unit, 4)
+        svg_w, svg_h, pad_l = 480, 250, 28
+        plot_h = svg_h - 44
+        n_models = len(comparison_rows)
+        step_x = (svg_w - pad_l) / max(n_models, 1)
+        bw, gap = 34, 8
+        gw = 2 * bw + gap
+        gridlines = []
+        for g in range(5):
+            val = round(y_max * g / 4)
+            y = round(10 + plot_h * (1 - g / 4), 2)
+            gridlines.append({"y": y, "label_y": round(y + 4, 2), "val": val})
+        groups = []
+        for idx, row in enumerate(comparison_rows):
+            fp_val = int(row.get("FP", 0))
+            fn_val = int(row.get("FN", 0))
+            x0 = pad_l + step_x * idx + (step_x - gw) / 2
+            fp_h = round(plot_h * fp_val / y_max, 2)
+            fn_h = round(plot_h * fn_val / y_max, 2)
+            fp_y = round(svg_h - 34 - fp_h, 2)
+            fn_y = round(svg_h - 34 - fn_h, 2)
+            groups.append(
+                {
+                    "model": row["Model"],
+                    "label_x": round(pad_l + step_x * idx + step_x / 2, 2),
+                    "label_y": svg_h - 10,
+                    "fp_x": round(x0, 2),
+                    "fp_y": fp_y,
+                    "fp_w": bw,
+                    "fp_h": fp_h,
+                    "fp_val": fp_val,
+                    "fp_val_x": round(x0 + bw / 2, 2),
+                    "fp_val_y": round(fp_y - 6, 2),
+                    "fn_x": round(x0 + bw + gap, 2),
+                    "fn_y": fn_y,
+                    "fn_w": bw,
+                    "fn_h": fn_h,
+                    "fn_val": fn_val,
+                    "fn_val_x": round(x0 + bw + gap + bw / 2, 2),
+                    "fn_val_y": round(fn_y - 6, 2),
+                }
+            )
+        error_chart = {
+            "width": svg_w,
+            "height": svg_h,
+            "pad_l": pad_l,
+            "gridlines": gridlines,
+            "groups": groups,
+        }
+
+        max_fpr_val = max(float(r.get("False Positive Rate", 0.0)) for r in comparison_rows)
+        for row in comparison_rows:
+            fpr_val = float(row.get("False Positive Rate", 0.0))
+            width_pct = round((fpr_val / max_fpr_val) * 100.0, 2) if max_fpr_val > 0 else 0.0
+            fpr_bars.append(
+                {
+                    "model": row["Model"],
+                    "display": f"{fpr_val * 100:.3f}%",
+                    "width_pct": width_pct,
+                }
+            )
+
+        for row in comparison_rows:
+            confusion_cards.append(
+                {
+                    "model": row["Model"],
+                    "tn": int(row.get("TN", 0)),
+                    "fp": int(row.get("FP", 0)),
+                    "fn": int(row.get("FN", 0)),
+                    "tp": int(row.get("TP", 0)),
+                }
+            )
+
+    # Read test-set metadata fresh from outputs/models/metadata.json when available
+    live_dataset_context = dict(artifacts.dataset_context)
+    meta_file = root / "models" / "metadata.json"
+    if meta_file.is_file():
+        try:
+            meta_json = json.loads(meta_file.read_text(encoding="utf-8"))
+            split_meta = meta_json.get("split", {})
+            ds_meta = meta_json.get("dataset_summary", {})
+            if split_meta.get("test_rows") is not None:
+                live_dataset_context["test_rows"] = split_meta.get("test_rows")
+            if split_meta.get("test_size") is not None:
+                live_dataset_context["test_size"] = split_meta.get("test_size")
+            if ds_meta.get("source_path"):
+                live_dataset_context["source_path"] = ds_meta.get("source_path")
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    if not live_dataset_context.get("test_rows") and comparison_rows:
+        first = comparison_rows[0]
+        live_dataset_context["test_rows"] = (
+            int(first.get("TN", 0))
+            + int(first.get("FP", 0))
+            + int(first.get("FN", 0))
+            + int(first.get("TP", 0))
+        )
+
+    feat_imp_model_key = (
+        "xgboost"
+        if "xgboost" in feature_importances
+        else next(iter(feature_importances), None)
+    )
+    feature_importance_view = (
+        {
+            "model_key": feat_imp_model_key,
+            "model_name": artifacts.model_labels.get(feat_imp_model_key, feat_imp_model_key),
+            "items": feature_importances[feat_imp_model_key],
+        }
+        if feat_imp_model_key
+        else None
+    )
+
     return {
         "has_comparison": len(comparison_rows) > 0,
         "source_file": source_file,
         "comparison_rows": comparison_rows,
-        "dataset_context": artifacts.dataset_context,
+        "dataset_context": live_dataset_context,
         "available_plots": available_plots,
         "feature_importances": feature_importances,
+        "feature_importance_view": feature_importance_view,
+        "metric_table": metric_table,
+        "error_chart": error_chart,
+        "fpr_bars": fpr_bars,
+        "confusion_cards": confusion_cards,
         "model_labels": artifacts.model_labels,
         "summary_stats": summary_stats,
     }
@@ -655,18 +806,62 @@ def build_feature_stats(feature_map: dict[str, int]) -> dict[str, Any]:
     }
 
 
-def _predict_url(
+def build_signal_chips(feature_map: dict[str, int]) -> list[dict[str, Any]]:
+    """Build the 8 signal chips strictly from real extracted features and documented highlight states."""
+    return [
+        {
+            "label": "HTTPS",
+            "value": "yes" if feature_map["has_https"] else "no",
+            "warn": False,
+        },
+        {
+            "label": "IP address as host",
+            "value": "yes" if feature_map["has_ip_address"] else "no",
+            "warn": bool(feature_map["has_ip_address"]),
+        },
+        {
+            "label": "Subdomains",
+            "value": str(feature_map["subdomain_count"]),
+            "warn": feature_map["subdomain_count"] >= 3,
+        },
+        {
+            "label": "Explicit port",
+            "value": "yes" if feature_map["has_port"] else "no",
+            "warn": bool(feature_map["has_port"]),
+        },
+        {
+            "label": "Suspicious keyword",
+            "value": "matched" if feature_map["has_suspicious_keyword"] else "none",
+            "warn": bool(feature_map["has_suspicious_keyword"]),
+        },
+        {
+            "label": "URL shortener",
+            "value": "yes" if feature_map["has_url_shortener"] else "no",
+            "warn": bool(feature_map["has_url_shortener"]),
+        },
+        {
+            "label": "Length",
+            "value": f"{feature_map['url_length']} characters",
+            "warn": feature_map["url_length"] > 75,
+        },
+        {
+            "label": "Query parameters",
+            "value": str(feature_map["count_query_parameters"]),
+            "warn": False,
+        },
+    ]
+
+
+def _predict_from_features(
     artifacts: LoadedArtifacts,
     url: str,
     model_key: str,
+    features_array: np.ndarray,
+    feature_map: dict[str, int],
     *,
     submitted_url: str | None = None,
 ) -> dict[str, Any]:
-    """Run feature extraction and model inference using training metadata order."""
-    feature_map = extract_url_features(url)
-    ordered_vector = [feature_map[name] for name in artifacts.feature_names]
-    features_array = np.asarray([ordered_vector], dtype=np.float32)
-
+    """Run inference for one model using pre-extracted URL features."""
     estimator = artifacts.models[model_key]
     probabilities: dict[str, float] | None = None
     if hasattr(estimator, "predict_proba_from_inputs"):
@@ -706,11 +901,87 @@ def _predict_url(
         "probabilities": probabilities,
         "explanation": build_explanation(feature_map, prediction_title),
         "signal_highlights": build_signal_highlights(feature_map),
+        "signal_chips": build_signal_chips(feature_map),
         "url_profile": build_url_profile(url, feature_map),
         "feature_stats": build_feature_stats(feature_map),
         "features": feature_map,
         "disclaimer": SAFETY_DISCLAIMER,
     }
+
+
+def _predict_url(
+    artifacts: LoadedArtifacts,
+    url: str,
+    model_key: str,
+    *,
+    submitted_url: str | None = None,
+) -> dict[str, Any]:
+    """Run feature extraction and model inference using training metadata order."""
+    feature_map = extract_url_features(url)
+    ordered_vector = [feature_map[name] for name in artifacts.feature_names]
+    features_array = np.asarray([ordered_vector], dtype=np.float32)
+    return _predict_from_features(
+        artifacts,
+        url,
+        model_key,
+        features_array,
+        feature_map,
+        submitted_url=submitted_url,
+    )
+
+
+def build_model_comparisons(
+    artifacts: LoadedArtifacts,
+    result: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Run each saved model on the same extracted features for side-by-side comparison."""
+    feature_map = result["features"]
+    ordered_vector = [feature_map[name] for name in artifacts.feature_names]
+    features_array = np.asarray([ordered_vector], dtype=np.float32)
+    url = result["url"]
+    selected_key = result["model_key"]
+
+    order = ["decision_tree", "random_forest", "xgboost"]
+    keys = [k for k in order if k in artifacts.models] + [
+        k for k in artifacts.models if k not in order
+    ]
+
+    rows: list[dict[str, Any]] = []
+    for key in keys:
+        if key == selected_key:
+            model_res = result
+        else:
+            model_res = _predict_from_features(
+                artifacts,
+                url,
+                key,
+                features_array,
+                feature_map,
+                submitted_url=result["submitted_url"],
+            )
+        probs = model_res.get("probabilities")
+        phish_pct = round(probs["phishing"] * 100.0, 4) if probs else None
+        rows.append(
+            {
+                "model_key": key,
+                "model_name": model_res["model_name"],
+                "is_phishing": model_res["is_phishing"],
+                "prediction": model_res["prediction"],
+                "phish_pct": phish_pct,
+                "bar_width": round(max(phish_pct, 1.5), 2) if phish_pct is not None else None,
+                "is_selected": key == selected_key,
+            }
+        )
+    return rows
+
+
+def ordered_scanner_models(artifacts: LoadedArtifacts) -> list[tuple[str, str]]:
+    """Return (key, label) pairs ordered with XGBoost, Random Forest, Decision Tree first."""
+    order = ["xgboost", "random_forest", "decision_tree"]
+    keys = [k for k in order if k in artifacts.model_labels] + [
+        k for k in artifacts.model_labels if k not in order
+    ]
+    return [(k, artifacts.model_labels[k]) for k in keys]
 
 
 def create_app(
@@ -729,6 +1000,8 @@ def create_app(
     app.config["ARTIFACTS"] = artifacts
     app.config["RESEARCH_RESULTS"] = research_results
     app.config["OUTPUTS_DIR"] = resolved_outputs_dir
+    scan_store: OrderedDict[str, dict[str, str]] = OrderedDict()
+    app.config["SCAN_STORE"] = scan_store
 
     default_model_key = (
         "xgboost"
@@ -779,11 +1052,15 @@ def create_app(
         except Exception:  # noqa: BLE001
             return None, "Prediction failed for the selected model. Please try again.", 500
 
-        session["last_scan"] = {
+        scan_id = secrets.token_urlsafe(16)
+        scan_store[scan_id] = {
             "url": cleaned_url,
             "submitted_url": submitted_url,
             "model": selected_model,
         }
+        while len(scan_store) > 256:
+            scan_store.popitem(last=False)
+        session["last_scan_id"] = scan_id
         return result, None, 200
 
     def _render_scanner(
@@ -798,12 +1075,29 @@ def create_app(
                 "scanner.html",
                 active_page="scanner",
                 artifacts=current_artifacts,
+                scanner_models=ordered_scanner_models(current_artifacts),
                 submitted_url=submitted_url,
                 selected_model=selected_model,
                 error_message=error_message,
                 disclaimer=SAFETY_DISCLAIMER,
             ),
             status_code,
+        )
+
+    def _render_analysis(
+        current_artifacts: LoadedArtifacts,
+        result: dict[str, Any],
+    ) -> tuple[str, int]:
+        return (
+            render_template(
+                "analysis.html",
+                active_page="analysis",
+                artifacts=current_artifacts,
+                result=result,
+                model_comparisons=build_model_comparisons(current_artifacts, result),
+                disclaimer=SAFETY_DISCLAIMER,
+            ),
+            200,
         )
 
     @app.route("/", methods=["GET", "POST"])
@@ -816,16 +1110,7 @@ def create_app(
                 current_artifacts, submitted_url, selected_model
             )
             if result is not None:
-                return (
-                    render_template(
-                        "analysis.html",
-                        active_page="analysis",
-                        artifacts=current_artifacts,
-                        result=result,
-                        disclaimer=SAFETY_DISCLAIMER,
-                    ),
-                    200,
-                )
+                return _render_analysis(current_artifacts, result)
             return _render_scanner(
                 current_artifacts,
                 submitted_url=submitted_url,
@@ -872,18 +1157,10 @@ def create_app(
 
             if wants_json:
                 return jsonify(result), 200
-            return (
-                render_template(
-                    "analysis.html",
-                    active_page="analysis",
-                    artifacts=current_artifacts,
-                    result=result,
-                    disclaimer=SAFETY_DISCLAIMER,
-                ),
-                200,
-            )
+            return _render_analysis(current_artifacts, result)
 
-        saved = session.get("last_scan")
+        scan_id = session.get("last_scan_id")
+        saved = scan_store.get(scan_id) if isinstance(scan_id, str) else None
         if (
             not current_artifacts.is_ready
             or not isinstance(saved, dict)
@@ -911,13 +1188,8 @@ def create_app(
         except Exception:  # noqa: BLE001
             return redirect(url_for("index"))
 
-        return render_template(
-            "analysis.html",
-            active_page="analysis",
-            artifacts=current_artifacts,
-            result=result,
-            disclaimer=SAFETY_DISCLAIMER,
-        )
+        html, _ = _render_analysis(current_artifacts, result)
+        return html
 
     @app.get("/research")
     def research() -> str:

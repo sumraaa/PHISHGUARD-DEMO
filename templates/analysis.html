@@ -1,337 +1,124 @@
 {% extends "base.html" %}
 
-{% block title %}URL check result — PHISHGUARD{% endblock %}
-{% block main_class %}analysis-shell{% endblock %}
+{% block title %}Result: PhishGuard{% endblock %}
 
 {% block content %}
-<section id="analysis-card" class="card analysis-card" aria-labelledby="verdict-heading">
-  <div id="verdict-panel" class="verdict-panel {{ 'verdict-phishing' if result.is_phishing else 'verdict-legitimate' }}">
-    <div class="verdict-header">
-      <div class="verdict-title-group">
-        <span id="verdict-icon" class="verdict-icon" aria-hidden="true">
-          {% if result.is_phishing %}
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-            <line x1="12" y1="9" x2="12" y2="13"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
-          </svg>
-          {% else %}
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <polyline points="9 12 11 14 15 10"/>
-          </svg>
-          {% endif %}
-        </span>
-        <div>
-          <span id="verdict-model-kicker" class="verdict-kicker">URL check result · {{ result.model_name }}</span>
-          <h1 id="verdict-heading" class="verdict-title">
-            {{ 'Likely phishing' if result.is_phishing else 'Likely legitimate' }}
-          </h1>
-        </div>
-      </div>
-    </div>
+{% set has_probs = result.probabilities is defined and result.probabilities %}
+{% set phish_pct = (result.probabilities.phishing * 100) if has_probs else none %}
+{% set bar_pct = [phish_pct, 1.5]|max if has_probs else 0.0 %}
+<div class="wrap" id="result">
+  <div class="crumb"><a href="{{ url_for('index') }}">&larr; Check another link</a></div>
 
-    <p id="verdict-guidance" class="verdict-guidance">
-      {% if result.is_phishing %}
-      Do not enter passwords, personal details, or card numbers. If you need this service, open a new tab and type the organisation's address yourself.
+  <section id="verdict" class="verdict {{ 'bad' if result.is_phishing else 'good' }}" aria-labelledby="vh">
+    <span class="tag" id="tag">Result from {{ result.model_name }}</span>
+    <h1 id="vh">{{ 'This link looks like phishing.' if result.is_phishing else 'This link looks legitimate.' }}</h1>
+    <p class="sum" id="vs">
+      {% if has_probs %}
+      The model puts the chance of phishing at {{ "%.1f"|format(phish_pct) }}%, judging by the text of the link alone.
+      {{ "That is an estimate, not proof. Be careful with this link." if result.is_phishing else "That is not a guarantee that the site is safe." }}
       {% else %}
-      This checks the URL text only and cannot confirm a site is safe. Always check the domain carefully before signing in or entering sensitive details.
+      The model classified the text of the link as {{ result.prediction | lower }}, without returning probability scores.
+      {{ "That is an estimate, not proof. Be careful with this link." if result.is_phishing else "That is not a guarantee that the site is safe." }}
       {% endif %}
     </p>
-
-    <div class="verdict-actions">
-      <a id="check-another-link" href="{{ url_for('index') }}" class="btn btn-primary">Check another URL</a>
-      <a href="{{ url_for('research') }}" class="btn btn-secondary">Research</a>
+    <div class="urlbox">
+      <small>Submitted link, shown as text and never opened</small>
+      <code id="u">{{ result.submitted_url if result.submitted_url is defined else result.url }}</code>
     </div>
-  </div>
-
-  <div class="analysis-summary-strip">
-    <div class="meta-row meta-url-card">
-      <div class="meta-url-header">
-        <span class="meta-label">Submitted URL (plain text, never opened)</span>
-        <span class="meta-model-badge">Selected: <strong id="selected-model-text">{{ result.model_name }}</strong></span>
-      </div>
-      <code id="submitted-url-text" class="url-readout">{{ result.submitted_url if result.submitted_url is defined else result.url }}</code>
+    <div class="actions">
+      <a class="btn sm" href="{{ url_for('index') }}">Check another link</a>
+      <a class="btn sm ghost" href="{{ url_for('research') }}">How well does it work?</a>
     </div>
+  </section>
 
-    <form
-      id="model-switch-form"
-      class="model-switch-bar"
-      method="post"
-      action="{{ url_for('analysis') }}"
-    >
-      <input type="hidden" id="analysis-url-hidden" name="url" value="{{ result.submitted_url if result.submitted_url is defined else result.url }}">
-      <div class="field model-switch-field">
-        <label for="analysis-model-select">Compare another saved model on this URL</label>
-        <div class="model-switch-controls">
-          <select id="analysis-model-select" name="model">
-            {% for key, label in artifacts.model_labels.items() %}
-            <option value="{{ key }}" {% if key == result.model_key %}selected{% endif %}>
-              {{ label }}
-            </option>
-            {% endfor %}
-          </select>
-          <button type="submit" id="rerun-model-btn" class="btn btn-secondary">Update result</button>
-        </div>
-      </div>
-      <p id="analysis-switch-status" class="switch-status" role="status" aria-live="polite" hidden></p>
-      <div id="analysis-switch-error" class="field-error" role="alert" hidden></div>
-    </form>
-  </div>
-
-  <div class="analysis-columns">
-    {% set has_probs = result.probabilities is defined and result.probabilities %}
-    {% set phish_pct = (result.probabilities.phishing * 100) if has_probs else 0.0 %}
-    {% set legit_pct = (result.probabilities.legitimate * 100) if has_probs else 0.0 %}
-    <div id="prob-section" class="prob-section">
-      <div class="prob-section-head">
-        <h2>Model output probabilities</h2>
-        <p class="prob-disclaimer">
-          Uncalibrated classifier probabilities from <span id="prob-model-name">{{ result.model_name }}</span>—not a safety score or live site check.
-        </p>
-      </div>
-
-      <div id="prob-visual-container" {% if not has_probs %}hidden{% endif %}>
-        <div class="prob-graphic-card">
-          <svg
-            id="prob-svg"
-            class="prob-svg"
-            viewBox="0 0 400 26"
-            preserveAspectRatio="none"
-            role="img"
-            aria-label="{{ ('Model output probabilities: Phishing ' ~ '%.2f'|format(phish_pct) ~ '%, Legitimate ' ~ '%.2f'|format(legit_pct) ~ '%') if has_probs else 'Model output probabilities unavailable' }}"
-          >
-            <rect
-              id="prob-svg-bg"
-              class="prob-svg-track"
-              x="0"
-              y="3"
-              width="400"
-              height="20"
-              rx="4"
-            />
-            <rect
-              id="prob-svg-phish"
-              class="prob-svg-phish"
-              x="0"
-              y="3"
-              width="{{ '%.2f'|format(phish_pct * 4) }}"
-              height="20"
-              rx="4"
-            />
-            <rect
-              id="prob-svg-legit"
-              class="prob-svg-legit"
-              x="{{ '%.2f'|format(phish_pct * 4) }}"
-              y="3"
-              width="{{ '%.2f'|format(legit_pct * 4) }}"
-              height="20"
-              rx="4"
-            />
+  <div class="grid2">
+    <section class="card">
+      <h2>Phishing likelihood</h2>
+      {% if has_probs %}
+      <div class="big" id="num">{{ "%.1f"|format(phish_pct) }}<small>%</small></div>
+      <div class="meter" role="img" aria-label="Phishing likelihood {{ '%.1f'|format(phish_pct) }} percent">
+        <span class="meter-track">
+          <svg class="meter-svg" viewBox="0 0 400 14" preserveAspectRatio="none" aria-hidden="true">
+            <rect id="fill" class="{{ 'bad-svg' if result.is_phishing else 'good-svg' }}" x="0" y="0" width="{{ '%.2f'|format(bar_pct * 4) }}" height="14" rx="7"/>
           </svg>
-          <div class="prob-graphic-legend">
-            <span class="prob-legend-item">
-              <span class="prob-swatch prob-swatch-phish" aria-hidden="true"></span>
-              <span>Phishing: <strong id="prob-legend-phish">{{ "%.2f"|format(phish_pct) ~ "%" if has_probs else "—" }}</strong></span>
-            </span>
-            <span class="prob-legend-item">
-              <span class="prob-swatch prob-swatch-legit" aria-hidden="true"></span>
-              <span>Legitimate: <strong id="prob-legend-legit">{{ "%.2f"|format(legit_pct) ~ "%" if has_probs else "—" }}</strong></span>
-            </span>
-          </div>
-        </div>
-
-        <div class="prob-grid">
-          <div class="prob-card">
-            <div class="prob-head">
-              <span>Phishing model output</span>
-              <strong id="prob-phish-text">{{ "%.2f"|format(phish_pct) ~ "%" if has_probs else "—" }}</strong>
-            </div>
-            <progress
-              id="prob-meter-phish"
-              class="prob-meter prob-meter-phish"
-              max="100"
-              value="{{ '%.2f'|format(phish_pct) if has_probs else '0' }}"
-              aria-label="Phishing probability {{ '%.2f'|format(phish_pct) ~ ' percent' if has_probs else 'unavailable' }}"
-            ></progress>
-          </div>
-
-          <div class="prob-card">
-            <div class="prob-head">
-              <span>Legitimate model output</span>
-              <strong id="prob-legit-text">{{ "%.2f"|format(legit_pct) ~ "%" if has_probs else "—" }}</strong>
-            </div>
-            <progress
-              id="prob-meter-legit"
-              class="prob-meter prob-meter-legit"
-              max="100"
-              value="{{ '%.2f'|format(legit_pct) if has_probs else '0' }}"
-              aria-label="Legitimate probability {{ '%.2f'|format(legit_pct) ~ ' percent' if has_probs else 'unavailable' }}"
-            ></progress>
-          </div>
-        </div>
+        </span>
+        <div class="mid"></div>
       </div>
+      <div class="scale"><span>0%</span><span>50% decision line</span><span>100%</span></div>
+      <p class="note">The model&rsquo;s own estimate. It is not calibrated and not a safety score.</p>
+      {% else %}
+      <p id="prob-unavailable" class="note">The selected model did not return class probability estimates.</p>
+      {% endif %}
+    </section>
 
-      <p id="prob-unavailable" class="prob-unavailable" {% if has_probs %}hidden{% endif %}>
-        The selected model did not return class probability estimates.
-      </p>
+    <section class="card">
+      <h2>Signals in this link</h2>
+      <div class="sig" id="sig">
+        {% for chip in result.signal_chips %}
+        <span class="pill{{ ' note-on' if chip.warn else '' }}"><i></i>{{ chip.label }} <em>{{ chip.value }}</em></span>
+        {% endfor %}
+      </div>
+      <p class="note">These are inputs the model considered, not reasons for the verdict. HTTPS or a keyword on its own proves nothing.</p>
+    </section>
+  </div>
+
+  {% if model_comparisons %}
+  <section class="card compare">
+    <h2>How the three models see it</h2>
+    <div class="rows" id="rows">
+      {% for row in model_comparisons %}
+      <div class="row{{ ' sel' if row.is_selected else '' }}">
+        <b>{{ row.model_name }}</b>
+        {% if row.phish_pct is not none %}
+        <div class="mini" aria-hidden="true">
+          <svg class="mini-svg" viewBox="0 0 400 8" preserveAspectRatio="none">
+            <rect class="{{ 'bad-svg' if row.is_phishing else 'good-svg' }}" x="0" y="0" width="{{ '%.2f'|format(row.bar_width * 4) }}" height="8" rx="4"/>
+          </svg>
+        </div>
+        <span class="pc">{{ "%.1f"|format(row.phish_pct) }}%</span>
+        {% else %}
+        <div class="mini" aria-hidden="true"></div>
+        <span class="pc">{{ row.prediction }}</span>
+        {% endif %}
+        {% if row.is_selected %}
+        <span class="vd">Selected</span>
+        {% else %}
+        <form class="row-form" method="post" action="{{ url_for('analysis') }}">
+          <input type="hidden" name="url" value="{{ result.submitted_url if result.submitted_url is defined else result.url }}">
+          <input type="hidden" name="model" value="{{ row.model_key }}">
+          <button type="submit" class="row-link">View this model</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
     </div>
-
-    <section class="signals-block" aria-labelledby="signals-heading">
-      <h2 id="signals-heading">URL signals the model used</h2>
-      <p class="signals-caveat">
-        <span id="signals-model-name">{{ result.model_name }}</span> evaluates all 22 URL-only lexical and structural features together.
-        These values are inputs the model considered—not standalone causal reasons for this verdict.
-        HTTPS, a familiar-looking domain, or any single signal alone does not prove a destination is safe or unsafe.
-      </p>
-
-      {% if result.signal_highlights %}
-      <div id="signal-highlights-grid" class="signals-highlights-grid">
-        {% for item in result.signal_highlights %}
-        <div class="signal-item">
-          <span class="signal-item-label">{{ item.label }}</span>
-          <strong class="signal-item-value">{{ item.value }}</strong>
-        </div>
-        {% endfor %}
-      </div>
-      {% endif %}
-
-      {% if result.explanation %}
-      <ul id="signals-list" class="signals-list">
-        {% for note in result.explanation %}
-        <li>{{ note }}</li>
-        {% endfor %}
-      </ul>
-      {% endif %}
-    </section>
-  </div>
-
-  {% if result.url_profile and result.feature_stats %}
-  <div class="analysis-profile-columns">
-    <section id="url-profile-section" class="profile-card" aria-labelledby="url-profile-heading">
-      <div class="section-card-head">
-        <h2 id="url-profile-heading">URL profile</h2>
-        <p class="section-card-sub">Normalized URL structure inspected from text only (never visited or fetched).</p>
-      </div>
-      <dl class="url-profile-grid">
-        <div class="profile-row profile-row-wide">
-          <dt>Normalized URL</dt>
-          <dd><code id="profile-normalized-url" class="url-readout">{{ result.url_profile.normalized_url }}</code></dd>
-        </div>
-        <div class="profile-row">
-          <dt>Scheme</dt>
-          <dd id="profile-scheme">{{ result.url_profile.scheme }}</dd>
-        </div>
-        <div class="profile-row">
-          <dt>Hostname</dt>
-          <dd><code id="profile-hostname" class="url-readout">{{ result.url_profile.hostname }}</code></dd>
-        </div>
-        <div class="profile-row">
-          <dt>Path</dt>
-          <dd><code id="profile-path" class="url-readout">{{ result.url_profile.path if result.url_profile.path else '(none)' }}</code></dd>
-        </div>
-        <div class="profile-row">
-          <dt>Query-parameter count</dt>
-          <dd id="profile-query-count">{{ result.url_profile.query_parameter_count }}</dd>
-        </div>
-        <div class="profile-row">
-          <dt>Total URL length</dt>
-          <dd id="profile-url-length">{{ result.url_profile.url_length }} chars</dd>
-        </div>
-      </dl>
-    </section>
-
-    <section id="url-stats-section" class="profile-card" aria-labelledby="url-stats-heading">
-      <div class="section-card-head">
-        <h2 id="url-stats-heading">URL features used by the model</h2>
-        <p class="section-card-sub">
-          Input measurements from the shared 22-feature extractor—not a safety score or standalone explanation for the verdict.
-        </p>
-      </div>
-
-      {% set stats = result.feature_stats %}
-      {% set seg = stats.segments %}
-      <div class="stats-group">
-        <div class="stat-bar-head">
-          <span>URL length (segment shares)</span>
-          <strong id="stats-url-length">{{ stats.url_length_display }}</strong>
-        </div>
-        <svg
-          id="stats-seg-svg"
-          class="stat-seg-svg"
-          viewBox="0 0 400 18"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="URL length {{ stats.url_length_display }}: host {{ seg.host_len }} chars, path {{ seg.path_len }} chars, query {{ seg.query_len }} chars"
-        >
-          <rect x="0" y="2" width="400" height="14" rx="4" class="prob-svg-track"/>
-          <rect id="stats-seg-host-rect" x="{{ seg.host_x_svg }}" y="2" width="{{ seg.host_w_svg }}" height="14" rx="4" class="seg-fill-host"/>
-          <rect id="stats-seg-path-rect" x="{{ seg.path_x_svg }}" y="2" width="{{ seg.path_w_svg }}" height="14" rx="4" class="seg-fill-path"/>
-          <rect id="stats-seg-query-rect" x="{{ seg.query_x_svg }}" y="2" width="{{ seg.query_w_svg }}" height="14" rx="4" class="seg-fill-query"/>
-        </svg>
-        <div class="stat-seg-legend">
-          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-host" aria-hidden="true"></span><span>Host: <strong id="stats-seg-host-text">{{ seg.host_len }} chars</strong></span></span>
-          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-path" aria-hidden="true"></span><span>Path: <strong id="stats-seg-path-text">{{ seg.path_len }} chars</strong></span></span>
-          <span class="prob-legend-item"><span class="prob-swatch seg-swatch-query" aria-hidden="true"></span><span>Query: <strong id="stats-seg-query-text">{{ seg.query_len }} chars</strong></span></span>
-        </div>
-      </div>
-
-      <div id="stats-ratios-list" class="stats-bars-grid">
-        {% for item in stats.ratio_items %}
-        <div class="stat-bar-row">
-          <div class="stat-bar-head">
-            <span>{{ item.label }} <span class="stat-source">({{ item.feature_source }})</span></span>
-            <strong>{{ item.display_value }}</strong>
-          </div>
-          <progress
-            class="prob-meter stat-meter-ratio"
-            max="100"
-            value="{{ item.bar_pct }}"
-            aria-label="{{ item.label }} {{ item.display_value }}"
-          ></progress>
-        </div>
-        {% endfor %}
-      </div>
-
-      <div id="stats-counts-list" class="stats-bars-grid">
-        {% for item in stats.count_items %}
-        <div class="stat-bar-row">
-          <div class="stat-bar-head">
-            <span>{{ item.label }} <span class="stat-source">({{ item.feature_name }})</span></span>
-            <strong>{{ item.display_value }}</strong>
-          </div>
-          <progress
-            class="prob-meter stat-meter-count"
-            max="{{ stats.max_count_scale }}"
-            value="{{ item.value }}"
-            aria-label="{{ item.label }} {{ item.display_value }}"
-          ></progress>
-        </div>
-        {% endfor %}
-      </div>
-      <p id="stats-scale-note" class="stat-scale-note">
-        Ratio bars use 0%–100% of total URL characters. Count bars are scaled to the maximum shown count ({{ stats.max_count_scale }}) in this URL.
-      </p>
-    </section>
-  </div>
+  </section>
   {% endif %}
 
+  <section class="card next">
+    <h2>What to do next</h2>
+    <ul id="nextlist">
+      {% if result.is_phishing %}
+      <li>Don&rsquo;t enter passwords, card details or one-time codes on this page.</li>
+      <li>If you need this service, open a new tab and type the organisation&rsquo;s address yourself.</li>
+      <li>If you already entered details, change that password and contact the organisation.</li>
+      {% else %}
+      <li>Check the spelling of the domain before you sign in or pay.</li>
+      <li>Be wary if a message is rushing you to act, even when the link looks fine.</li>
+      <li>Remember: this check read only the text of the link. It did not look at the website.</li>
+      {% endif %}
+    </ul>
+  </section>
+
   {% if result.features %}
-  <details class="features-details">
-    <summary>What the model looked at (22 URL-only features)</summary>
-    <div id="features-grid" class="features-grid">
+  <details>
+    <summary>All 22 values the model saw</summary>
+    <div class="kv" id="kv">
       {% for fname, fval in result.features.items() %}
-      <div class="feature-cell">
-        <span class="feature-name">{{ fname }}</span>
-        <span class="feature-val">{{ fval }}</span>
-      </div>
+      <div><span>{{ fname }}</span><b>{{ fval }}</b></div>
       {% endfor %}
     </div>
   </details>
   {% endif %}
-</section>
-{% endblock %}
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='analysis.js') }}" defer></script>
+</div>
 {% endblock %}

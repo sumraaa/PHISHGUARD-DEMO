@@ -1,54 +1,39 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}PHISHGUARD — URL Phishing Check{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="preload" href="{{ url_for('static', filename='fonts/newsreader-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <title>{% block title %}PhishGuard: check a link{% endblock %}</title>
 </head>
 <body>
-  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a href="{{ url_for('index') }}" class="brand">
-        <span class="brand-mark" aria-hidden="true">PG</span>
-        <span>
-          <span class="brand-name">PHISHGUARD</span>
-          <span class="brand-sub">URL text checker</span>
-        </span>
-      </a>
-
-      <nav class="topnav" aria-label="Primary">
-        <a
-          href="{{ url_for('index') }}"
-          class="nav-link {{ 'is-active' if active_page == 'scanner' else '' }}"
-          {% if active_page == 'scanner' %}aria-current="page"{% endif %}
-        >Scanner</a>
-        <a
-          href="{{ url_for('research') }}"
-          class="nav-link {{ 'is-active' if active_page == 'research' else '' }}"
-          {% if active_page == 'research' %}aria-current="page"{% endif %}
-        >Research</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="{{ url_for('index') }}"><i aria-hidden="true"></i>PhishGuard</a>
+      <nav class="nav" aria-label="Main">
+        <a href="{{ url_for('index') }}"{% if active_page == 'scanner' %} aria-current="page"{% endif %}>Scanner</a>
+        <a href="{{ url_for('research') }}"{% if active_page == 'research' %} aria-current="page"{% endif %}>Research</a>
       </nav>
     </div>
   </header>
 
-  <main id="main-content" class="container {% block main_class %}{% endblock %}">
-    {% if artifacts.load_errors %}
-    <section class="alert alert-warning" role="alert">
-      <strong>Model files notice:</strong>
-      <ul>
-        {% for err in artifacts.load_errors %}
-        <li>{{ err }}</li>
-        {% endfor %}
-      </ul>
-    </section>
-    {% endif %}
-
+  <main id="main">
     {% block content %}{% endblock %}
   </main>
 
-  {% block scripts %}{% endblock %}
+  <footer class="foot">
+    <div class="wrap">
+      <span>PhishGuard reads the text of a link. It never opens it, and it never sends it anywhere else.</span>
+      <a href="{{ url_for('research') }}">How well does it work?</a>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 </body>
 </html>

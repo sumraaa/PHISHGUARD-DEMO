@@ -1,119 +1,56 @@
 {% extends "base.html" %}
 
-{% block title %}Research — PHISHGUARD{% endblock %}
+{% block title %}Research: PhishGuard{% endblock %}
 
 {% block content %}
-<section id="results" class="research-banner" aria-labelledby="research-heading">
-  <h1 id="research-heading" class="page-title">Held-out test research</h1>
-  {% set ctx = research.dataset_context or {} %}
-  <p class="research-notice">
-    {% if ctx.test_rows is defined and ctx.test_rows is not none %}
-    Held-out test results: {{ "{:,}".format(ctx.test_rows) }} URLs from a stratified random 80:20 split of the PhiUSIIL dataset
-    ({{ "{:,}".format(ctx.test_legitimate) }} legitimate, {{ "{:,}".format(ctx.test_phishing) }} phishing; {{ "{:,}".format(ctx.clean_rows) }} unique URLs after deduplication, <code>random_state={{ ctx.random_state }}</code>).
-    Not live threat intelligence. Domain-grouped and time-based testing has not been done.
+<div class="wrap" id="research">
+  <div class="rhead">
+    <h1>Research</h1>
+    <p class="lede">How the three models performed on links they had never seen during training.</p>
+
+    {% if not research.has_comparison %}
+    <div class="banner" id="method">
+      <b>Held-out test outputs have not been generated yet.</b>
+      Run <code>train_models.py</code> to evaluate models and write comparison outputs before opening Research metrics:
+      <pre class="empty-cmd">python train_models.py --dataset PhiUSIIL_Phishing_URL_Dataset.csv --numeric-label-convention one-is-legitimate</pre>
+    </div>
     {% else %}
-    Held-out test results from a stratified random 80:20 split of the PhiUSIIL dataset. Not live threat intelligence. Domain-grouped and time-based testing has not been done.
+    {% set ctx = research.dataset_context %}
+    {% set split_pct = ((1 - ctx.test_size) * 100)|round|int ~ ':' ~ (ctx.test_size * 100)|round|int if ctx.test_size else '80:20' %}
+    <div class="banner" id="method">
+      <b>Held-out test results, not live threat intelligence.</b>
+      {% if ctx.test_rows %}{{ "{:,}".format(ctx.test_rows) }} links{% else %}Held-out links{% endif %} from a stratified random {{ split_pct }} split of the PhiUSIIL dataset. Domain-grouped and time-based testing has not been done.
+    </div>
+    <nav class="toc" aria-label="On this page">
+      <a href="#metrics">Metrics</a>
+      <a href="#errors">Errors</a>
+      <a href="#matrices">Confusion matrices</a>
+      <a href="#features">Features</a>
+    </nav>
     {% endif %}
-  </p>
-  {% if research.has_comparison and research.summary_stats.comparison_lead_note %}
-  <p class="research-summary-note">
-    {{ research.summary_stats.comparison_lead_note }}
-  </p>
-  {% endif %}
-</section>
-
-<nav class="toc-nav" aria-label="On this page">
-  <span class="toc-label">Contents:</span>
-  <a href="#metrics" class="toc-link">Model metrics</a>
-  <a href="#errors" class="toc-link">Error counts &amp; FPR</a>
-  <a href="#confusion" class="toc-link">Confusion matrices</a>
-  <a href="#features" class="toc-link">Feature importance</a>
-  <a href="#method" class="toc-link">Method &amp; limits</a>
-</nav>
-
-<div id="results-loading-state" class="empty-state" hidden>
-  <p>Loading held-out test results from <code>/api/results</code>…</p>
-</div>
-<div id="results-error-state" class="alert alert-error" role="alert" hidden></div>
-
-{% if not research.has_comparison %}
-<section id="results-empty-state" class="card">
-  <div class="empty-state">
-    <p>
-      Held-out test outputs have not been generated yet. Run the training script to generate <code>outputs/model_comparison.csv</code>, <code>outputs/model_comparison.json</code>, models, and plots:
-    </p>
-    <pre>python train_models.py --data PhiUSIIL_Phishing_URL_Dataset.csv --url-column URL --label-column label --numeric-label-convention one-is-legitimate</pre>
   </div>
-</section>
-{% else %}
-<section id="results-empty-state" class="card" hidden>
-  <div class="empty-state">
-    <p>Held-out test outputs are unavailable. Run <code>train_models.py</code> to generate <code>outputs/</code>.</p>
-  </div>
-</section>
-{% endif %}
 
-<div id="research-sections" {% if not research.has_comparison %}hidden{% endif %}>
-  <section id="metrics" class="card" aria-labelledby="metrics-heading">
-    <div class="section-head">
-      <div>
-        <h2 id="metrics-heading">Model metric comparison</h2>
-        <p id="comparison-subtitle" class="section-subtitle">
-          Accuracy, precision, recall, and F1-score on the held-out test set (full 0%–100% scale).
-        </p>
-      </div>
-      <span id="results-source-note" class="source-note">
-        {% if research.source_file %}Source: outputs/{{ research.source_file }}{% endif %}
-      </span>
-    </div>
-
-    <div class="chart-toolbar" role="toolbar" aria-label="Metric comparison controls">
-      <div class="btn-group" role="group" aria-label="Filter metric">
-        <button type="button" class="chip-btn is-active" data-metric-btn="all" aria-pressed="true">All</button>
-        <button type="button" class="chip-btn" data-metric-btn="Accuracy" aria-pressed="false">Accuracy</button>
-        <button type="button" class="chip-btn" data-metric-btn="Precision" aria-pressed="false">Precision</button>
-        <button type="button" class="chip-btn" data-metric-btn="Recall" aria-pressed="false">Recall</button>
-        <button type="button" class="chip-btn" data-metric-btn="F1-score" aria-pressed="false">F1</button>
-      </div>
-      <button type="button" id="toggle-scale-btn" class="chip-btn" aria-pressed="false">
-        Zoom 98.5–100%
-      </button>
-    </div>
-
-    <div id="comparison-legend" class="legend-row" aria-label="Chart legend">
-      <span class="legend-item"><i class="swatch swatch-1"></i>Accuracy</span>
-      <span class="legend-item"><i class="swatch swatch-2"></i>Precision</span>
-      <span class="legend-item"><i class="swatch swatch-3"></i>Recall</span>
-      <span class="legend-item"><i class="swatch swatch-4"></i>F1-score</span>
-    </div>
-
-    <div id="comparison-chart-wrap" class="svg-wrap">
-      <div id="comparison-tooltip" class="chart-tooltip" role="status" aria-live="polite" hidden></div>
-    </div>
-
-    <div class="table-wrap">
-      <table class="metrics-table" aria-label="Held-out test metrics data table">
+  {% if research.has_comparison %}
+  <section class="sec" id="metrics">
+    <h2>Six metrics, three models</h2>
+    <p class="sub">The best value in each row is highlighted. The differences between models are small.</p>
+    <div class="scroll">
+      <table class="tbl" id="mt">
         <thead>
           <tr>
-            <th scope="col">Model</th>
-            <th scope="col">Accuracy</th>
-            <th scope="col">Precision</th>
-            <th scope="col">Recall</th>
-            <th scope="col">F1-score</th>
-            <th scope="col">False Positive Rate</th>
-            <th scope="col">ROC-AUC</th>
+            <th>Metric</th>
+            {% for row in research.comparison_rows %}
+            <th>{{ row.Model }}</th>
+            {% endfor %}
           </tr>
         </thead>
-        <tbody id="exact-metrics-tbody">
-          {% for row in research.comparison_rows %}
+        <tbody>
+          {% for mrow in research.metric_table %}
           <tr>
-            <th scope="row">{{ row["Model"] }}</th>
-            <td>{{ "%.6f"|format(row["Accuracy"]) }}</td>
-            <td>{{ "%.6f"|format(row["Precision"]) }}</td>
-            <td>{{ "%.6f"|format(row["Recall"]) }}</td>
-            <td>{{ "%.6f"|format(row["F1-score"]) }}</td>
-            <td>{{ "%.6f"|format(row["False Positive Rate"]) }}</td>
-            <td>{{ "%.6f"|format(row["ROC-AUC"]) }}</td>
+            <td>{{ mrow.label }}</td>
+            {% for cell in mrow.cells %}
+            <td{% if cell.is_best %} class="best"{% endif %}>{{ cell.display }}</td>
+            {% endfor %}
           </tr>
           {% endfor %}
         </tbody>
@@ -121,191 +58,113 @@
     </div>
   </section>
 
-  <div id="errors" class="two-col-charts">
-    <section class="card" aria-labelledby="error-counts-heading">
-      <div class="section-head">
-        <div>
-          <h2 id="error-counts-heading">Misclassified test URLs (FP vs FN)</h2>
-          <p class="section-subtitle">
-            Held-out error counts starting at 0. False negatives (missed phishing) outnumber false positives across all three models.
-          </p>
+  <section class="sec" id="errors">
+    <h2>Where the models went wrong</h2>
+    <p class="sub">Counts start at zero. Missed phishing (false negatives) is more common than false alarms (false positives).</p>
+    <div class="charts">
+      <div class="card">
+        <div class="legend">
+          <span><i class="swatch-fp" aria-hidden="true"></i>False positives</span>
+          <span><i class="swatch-fn" aria-hidden="true"></i>False negatives</span>
+        </div>
+        <div id="c1">
+          {% set ec = research.error_chart %}
+          <svg viewBox="0 0 {{ ec.width }} {{ ec.height }}" role="img" aria-label="Grouped bar chart of false positives and false negatives">
+            {% for gl in ec.gridlines %}
+            <line class="svg-axis-line" x1="{{ ec.pad_l }}" x2="{{ ec.width }}" y1="{{ gl.y }}" y2="{{ gl.y }}"/>
+            <text class="svg-axis-label" x="{{ ec.pad_l - 6 }}" y="{{ gl.label_y }}" text-anchor="end">{{ gl.val }}</text>
+            {% endfor %}
+            {% for grp in ec.groups %}
+            <rect class="svg-bar-fp" x="{{ grp.fp_x }}" y="{{ grp.fp_y }}" width="{{ grp.fp_w }}" height="{{ grp.fp_h }}" rx="4"/>
+            <text class="svg-bar-val" x="{{ grp.fp_val_x }}" y="{{ grp.fp_val_y }}" text-anchor="middle">{{ grp.fp_val }}</text>
+            <rect class="svg-bar-fn" x="{{ grp.fn_x }}" y="{{ grp.fn_y }}" width="{{ grp.fn_w }}" height="{{ grp.fn_h }}" rx="4"/>
+            <text class="svg-bar-val" x="{{ grp.fn_val_x }}" y="{{ grp.fn_val_y }}" text-anchor="middle">{{ grp.fn_val }}</text>
+            <text class="svg-bar-model" x="{{ grp.label_x }}" y="{{ grp.label_y }}" text-anchor="middle">{{ grp.model }}</text>
+            {% endfor %}
+          </svg>
         </div>
       </div>
 
-      <div class="legend-row" aria-label="Error count legend">
-        <span class="legend-item"><i class="swatch swatch-fp"></i>False positives (legitimate flagged)</span>
-        <span class="legend-item"><i class="swatch swatch-fn"></i>False negatives (phishing missed)</span>
-      </div>
-
-      <div id="error-counts-wrap" class="svg-wrap">
-        <div id="error-counts-tooltip" class="chart-tooltip" role="status" aria-live="polite" hidden></div>
-      </div>
-
-      <div id="error-counts-footer" class="card-footer">
-        {% if research.summary_stats %}
-        <span>Total misclassified: {{ research.summary_stats.misclassified_summary }}</span>
-        {% endif %}
-      </div>
-    </section>
-
-    <section class="card" aria-labelledby="fpr-heading">
-      <div class="section-head">
-        <div>
-          <h2 id="fpr-heading">False-Positive Rate &amp; ROC-AUC</h2>
-          <p id="fpr-subtitle" class="section-subtitle">
-            Share of legitimate test URLs flagged as phishing (starts at 0%; lower is better).
-          </p>
+      <div class="card">
+        <h2>False-positive rate</h2>
+        <p class="note note-tight">Share of legitimate links wrongly flagged. Lower is better.</p>
+        <div id="c2">
+          <div class="bars">
+            {% for fbar in research.fpr_bars %}
+            <div class="bar">
+              <b>{{ fbar.model }}</b>
+              <div class="t" aria-hidden="true">
+                <svg class="bar-svg" viewBox="0 0 400 12" preserveAspectRatio="none">
+                  <rect class="accent-svg" x="0" y="0" width="{{ '%.2f'|format(fbar.width_pct * 4) }}" height="12" rx="6"/>
+                </svg>
+              </div>
+              <span class="n">{{ fbar.display }}</span>
+            </div>
+            {% endfor %}
+          </div>
         </div>
       </div>
+    </div>
+  </section>
 
-      <div class="chart-toolbar" role="toolbar" aria-label="FPR and ROC-AUC mode">
-        <div class="btn-group" role="group" aria-label="Select metric">
-          <button type="button" class="chip-btn is-active" data-fpr-btn="fpr" aria-pressed="true">FPR (%)</button>
-          <button type="button" class="chip-btn" data-fpr-btn="auc-full" aria-pressed="false">ROC-AUC (0–1 full)</button>
-          <button type="button" class="chip-btn" data-fpr-btn="auc-zoom" aria-pressed="false">ROC-AUC (0.99–1 zoomed)</button>
-        </div>
-      </div>
-
-      <div id="fpr-chart-wrap" class="svg-wrap">
-        <div id="fpr-tooltip" class="chart-tooltip" role="status" aria-live="polite" hidden></div>
-      </div>
-
-      <div id="fpr-footer" class="card-footer">
-        {% if research.summary_stats %}
-        <span>Lowest FPR: <strong>{{ research.summary_stats.lowest_fpr_model }} ({{ "%.4f"|format(research.summary_stats.lowest_fpr_pct) }}%)</strong></span>
-        <span>Best AUC: <strong>{{ research.summary_stats.best_auc_model }} ({{ "%.6f"|format(research.summary_stats.best_auc) }})</strong></span>
-        {% endif %}
-      </div>
-    </section>
-  </div>
-
-  <section id="confusion" class="card" aria-labelledby="confusion-heading">
-    <div class="section-head">
+  <section class="sec" id="matrices">
+    <h2>Confusion matrices</h2>
+    <p class="sub">Every test link, sorted by what it really was and what the model said.</p>
+    <div class="cm" id="cms">
+      {% for cm in research.confusion_cards %}
       <div>
-        <h2 id="confusion-heading">Confusion matrices (held-out test set)</h2>
-        <p class="section-subtitle">Rows show actual CSV labels; columns show held-out model predictions.</p>
-      </div>
-    </div>
-
-    <div class="legend-row" aria-label="Confusion matrix legend">
-      <span class="legend-item"><i class="swatch swatch-cm-ok"></i>Correct (TN / TP)</span>
-      <span class="legend-item"><i class="swatch swatch-cm-err"></i>Misclassified (FP / FN)</span>
-    </div>
-
-    <div id="cm-grid" class="cm-grid">
-      {% for row in research.comparison_rows %}
-      <div class="cm-card">
-        <div class="cm-title">{{ row["Model"] }}</div>
-        <div class="cm-sub">FP: <strong>{{ "{:,}".format(row["FP"]) }}</strong> · FN: <strong>{{ "{:,}".format(row["FN"]) }}</strong></div>
-        <div class="cm-axis-top">Predicted</div>
-        <table class="cm-table" aria-label="Confusion matrix for {{ row['Model'] }}">
+        <h3>{{ cm.model }}</h3>
+        <table aria-label="Confusion matrix for {{ cm.model }}">
           <thead>
             <tr>
-              <th scope="col">Actual</th>
-              <th scope="col">Legitimate</th>
-              <th scope="col">Phishing</th>
+              <th></th>
+              <th>Pred. legit</th>
+              <th>Pred. phish</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th scope="row">Legitimate</th>
-              <td class="cm-good">{{ "{:,}".format(row["TN"]) }}</td>
-              <td class="cm-err">{{ "{:,}".format(row["FP"]) }}</td>
+              <th>Legit</th>
+              <td class="ok">{{ "{:,}".format(cm.tn) }}</td>
+              <td class="no">{{ "{:,}".format(cm.fp) }}</td>
             </tr>
             <tr>
-              <th scope="row">Phishing</th>
-              <td class="cm-err">{{ "{:,}".format(row["FN"]) }}</td>
-              <td class="cm-good">{{ "{:,}".format(row["TP"]) }}</td>
+              <th>Phish</th>
+              <td class="no">{{ "{:,}".format(cm.fn) }}</td>
+              <td class="ok">{{ "{:,}".format(cm.tp) }}</td>
             </tr>
           </tbody>
         </table>
       </div>
       {% endfor %}
     </div>
-
-    <div id="cm-readout" class="interactive-readout" aria-live="polite">
-      Hover or focus any matrix cell to inspect its class rate.
-    </div>
   </section>
 
-  <section id="features" class="card" aria-labelledby="features-heading">
-    <div class="section-head">
-      <div>
-        <h2 id="features-heading">Feature importance (fitted tree ensembles)</h2>
-        <p class="section-subtitle">Relative importance scores read from the saved Random Forest and XGBoost models (scale starts at 0).</p>
+  <section class="sec sec-space" id="features">
+    <h2>Which features the model leaned on</h2>
+    <p class="sub">
+      Importance shows how a model uses a feature, not that the feature causes phishing.{% if research.feature_importance_view %} {{ research.feature_importance_view.model_name }}, top {{ research.feature_importance_view['items']|length }}.{% endif %}
+    </p>
+    <div class="card">
+      <div class="bars" id="imp">
+        {% if research.feature_importance_view %}
+        {% for item in research.feature_importance_view['items'] %}
+        <div class="bar">
+          <code>{{ item.name }}</code>
+          <div class="t" aria-hidden="true">
+            <svg class="bar-svg" viewBox="0 0 400 12" preserveAspectRatio="none">
+              <rect class="accent-svg" x="0" y="0" width="{{ '%.2f'|format(item.bar_pct * 4) }}" height="12" rx="6"/>
+            </svg>
+          </div>
+          <span class="n">{{ "%.4f"|format(item.importance) }}</span>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p class="note">Feature importances are not available for the currently loaded models.</p>
+        {% endif %}
       </div>
-    </div>
-
-    <div class="chart-toolbar" role="toolbar" aria-label="Feature importance model filter">
-      <div class="btn-group" role="group" aria-label="Select model">
-        <button type="button" class="chip-btn is-active" data-fi-btn="both" aria-pressed="true">Both</button>
-        <button type="button" class="chip-btn" data-fi-btn="random_forest" aria-pressed="false">Random Forest</button>
-        <button type="button" class="chip-btn" data-fi-btn="xgboost" aria-pressed="false">XGBoost</button>
-      </div>
-    </div>
-
-    <div id="fi-chart-wrap" class="svg-wrap">
-      <div id="fi-tooltip" class="chart-tooltip" role="status" aria-live="polite" hidden></div>
-    </div>
-
-    <div id="fi-empty" class="empty-state" {% if research.feature_importances %}hidden{% endif %}>
-      <p>Feature importances unavailable because fitted Random Forest or XGBoost models are not loaded.</p>
-    </div>
-
-    <div id="fi-table-wrap" class="table-wrap" {% if not research.feature_importances %}hidden{% endif %}>
-      <table class="metrics-table" aria-label="Top feature importances data table">
-        <thead>
-          <tr>
-            <th scope="col">Model</th>
-            <th scope="col">Rank</th>
-            <th scope="col">Feature</th>
-            <th scope="col">Importance</th>
-          </tr>
-        </thead>
-        <tbody id="fi-tbody">
-          {% for model_key, items in research.feature_importances.items() %}
-            {% for item in items[:8] %}
-            <tr>
-              <th scope="row">{{ artifacts.model_labels.get(model_key, model_key) }}</th>
-              <td>{{ loop.index }}</td>
-              <td><code>{{ item.name }}</code></td>
-              <td>{{ "%.4f"|format(item.importance) }}</td>
-            </tr>
-            {% endfor %}
-          {% endfor %}
-        </tbody>
-      </table>
     </div>
   </section>
-
-  {% if research.available_plots.values()|select|list %}
-  <details class="card">
-    <summary>Saved Matplotlib output images (<code>outputs/*.png</code>)</summary>
-    <div class="plots-grid">
-      {% for plot_name, exists in research.available_plots.items() %}
-      {% if exists %}
-      <figure class="plot-figure">
-        <img src="{{ url_for('output_plot', filename=plot_name) }}" alt="{{ plot_name }}" loading="lazy">
-        <figcaption>{{ plot_name }}</figcaption>
-      </figure>
-      {% endif %}
-      {% endfor %}
-    </div>
-  </details>
   {% endif %}
 </div>
-
-<section id="method" class="card" aria-labelledby="method-heading">
-  <h2 id="method-heading">Method &amp; scope</h2>
-  <ul class="method-list">
-    <li><strong>Never visits submitted URLs:</strong> URLs are parsed only as strings by <code>phishguard/features.py</code>; the server makes no HTTP requests, DNS lookups, TLS checks, or WHOIS queries.</li>
-    <li><strong>Shared 22-feature vector:</strong> Training and live prediction extract the exact same 22 lexical and structural features, ignoring all 54 precomputed webpage/HTML columns in the PhiUSIIL CSV.</li>
-    <li><strong>False-positive vs. false-negative tradeoff:</strong> Decision Tree produced fewer false alarms (15 FP vs. 20 for XGBoost and 30 for Random Forest), while XGBoost missed slightly fewer phishing URLs (174 FN vs. 178 RF and 183 DT).</li>
-    <li><strong>Limits:</strong> Predictions come from a stratified random 80:20 split and probabilities are uncalibrated; a legitimate-looking URL can still host malicious content, and a "Likely legitimate" result cannot prove a site is safe.</li>
-  </ul>
-</section>
-{% endblock %}
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 {% endblock %}

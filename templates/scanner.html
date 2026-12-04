@@ -1,93 +1,107 @@
 {% extends "base.html" %}
 
-{% block title %}Scanner — PHISHGUARD{% endblock %}
-{% block main_class %}reading-shell scanner-shell{% endblock %}
+{% block title %}PhishGuard: check a link{% endblock %}
 
 {% block content %}
-<section class="card scanner-card" aria-labelledby="scan-heading">
-  <div class="scanner-header">
-    <p class="scanner-eyebrow">URL-only lexical check</p>
-    <h1 id="scan-heading" class="page-title">Check a link</h1>
-    <p class="lead">
-      Reads the URL text only and never visits, resolves, or opens the link. Accepts
-      <code>http://</code> or <code>https://</code> URLs and valid hostnames (normalized to <code>https://</code> before analysis).
-    </p>
-  </div>
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-copy">
+      <h1>Check a link before you click it.</h1>
+      <p class="lede">
+        PhishGuard reads the text of a web address and estimates how much it looks like phishing. It never opens the link.
+      </p>
 
-  <form
-    id="scanner-form"
-    method="post"
-    action="{{ url_for('index') }}"
-    class="scan-form"
-    data-has-error="{{ 'true' if error_message else 'false' }}"
-    novalidate
-  >
-    <div class="field">
-      <label for="url-input">Paste a URL or hostname to check</label>
-      <div class="url-input-row">
-        <input
-          id="url-input"
-          name="url"
-          type="text"
-          value="{{ submitted_url }}"
-          placeholder="https://example.com/account/login"
-          autocomplete="off"
-          spellcheck="false"
-          {% if error_message %}aria-invalid="true" aria-describedby="url-error"{% endif %}
-          {% if not artifacts.is_ready %}disabled{% endif %}
-        >
-        <button
-          type="button"
-          id="clear-btn"
-          class="btn btn-clear"
-          {% if not submitted_url %}hidden{% endif %}
-        >Clear</button>
-      </div>
-      <div id="url-error" class="field-error" role="status" aria-live="polite" {% if not error_message %}hidden{% endif %}>
-        {% if error_message %}{{ error_message }}{% endif %}
-      </div>
+      {% if not artifacts.is_ready %}
+      <p class="err" role="alert">
+        {% if artifacts.load_errors %}{{ artifacts.load_errors[0] }}{% else %}No trained models are loaded. Run train_models.py first.{% endif %}
+      </p>
+      {% endif %}
+
+      <form
+        id="scan"
+        class="checker"
+        method="post"
+        action="{{ url_for('analysis') }}"
+        data-server-error="{{ 'true' if error_message else 'false' }}"
+        novalidate
+        autocomplete="off"
+      >
+        <label class="field-label" for="url">Paste a link or domain name</label>
+        <div class="inputrow">
+          <div class="inputbox">
+            <input
+              id="url"
+              name="url"
+              type="text"
+              inputmode="url"
+              spellcheck="false"
+              autocapitalize="off"
+              autocorrect="off"
+              value="{{ submitted_url }}"
+              placeholder="https://example.com/login"
+              aria-describedby="err hint"
+              {% if error_message %}aria-invalid="true"{% endif %}
+              {% if not artifacts.is_ready %}disabled{% endif %}
+            >
+            <button type="button" class="clear" id="clear"{% if not submitted_url %} hidden{% endif %}>Clear</button>
+          </div>
+          <button class="btn" type="submit"{% if not artifacts.is_ready %} disabled{% endif %}>Check link</button>
+        </div>
+        <p id="err" class="err" role="alert"{% if not error_message %} hidden{% endif %}>{{ error_message if error_message else '' }}</p>
+
+        <fieldset class="models">
+          <legend>Model</legend>
+          <div class="seg">
+            {% for key, label in scanner_models %}
+            <label>
+              <input
+                type="radio"
+                name="model"
+                value="{{ key }}"
+                {% if key == selected_model %}checked{% endif %}
+                {% if not artifacts.is_ready %}disabled{% endif %}
+              >
+              <span>{{ label }}</span>
+            </label>
+            {% else %}
+            <label>
+              <input type="radio" name="model" value="" disabled>
+              <span>No models loaded</span>
+            </label>
+            {% endfor %}
+          </div>
+          <p id="hint" class="hint">
+            All three read the same 22 features of the link. You can compare them on the result page.
+          </p>
+        </fieldset>
+
+        <div class="examples">
+          <b>Try an example</b>
+          <button type="button" class="chip-btn" data-example="https://www.python.org">https://www.python.org</button>
+          <button type="button" class="chip-btn" data-example="http://192.168.0.58/login/verify?account=1">http://192.168.0.58/login/verify?account=1</button>
+        </div>
+      </form>
     </div>
-
-    <div class="scanner-controls">
-      <div class="field model-field">
-        <label for="model-select">Model</label>
-        <select
-          id="model-select"
-          name="model"
-          {% if not artifacts.is_ready %}disabled{% endif %}
-        >
-          {% for key, label in artifacts.model_labels.items() %}
-          <option value="{{ key }}" {% if key == selected_model %}selected{% endif %}>
-            {{ label }}
-          </option>
-          {% else %}
-          <option value="">No models loaded</option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <button
-        type="submit"
-        id="analyze-btn"
-        class="btn btn-primary scanner-submit"
-        {% if not artifacts.is_ready %}disabled{% endif %}
-      >Analyze</button>
-    </div>
-  </form>
-
-  <p class="scanner-syntax-note">
-    URL validation checks syntax only and does not confirm whether a website exists or is safe.
-  </p>
-
-  <div class="examples-row" aria-label="Example links">
-    <span class="examples-label">Try an example:</span>
-    <button type="button" class="example-btn" data-example-url="https://www.python.org">https://www.python.org</button>
-    <button type="button" class="example-btn" data-example-url="http://192.168.0.58/login/verify?account=1">http://192.168.0.58/login/verify?account=1</button>
-    <button type="button" class="example-btn" data-example-url="https://203.0.113.5/example-demo">https://203.0.113.5/example-demo</button>
   </div>
 </section>
-{% endblock %}
 
-{% block scripts %}
-<script src="{{ url_for('static', filename='scanner.js') }}" defer></script>
+<section class="limits">
+  <div class="wrap">
+    <h2>What this can and can&rsquo;t tell you</h2>
+    <div class="cols">
+      <div>
+        <h3>It looks at</h3>
+        <p>
+          The text of the link: its length, whether it uses HTTPS, how many dots, slashes and subdomains it has, odd characters, and words such as <em>login</em> or <em>verify</em>.
+        </p>
+      </div>
+      <div>
+        <h3>It doesn&rsquo;t</h3>
+        <p>
+          Open the page, check the domain&rsquo;s age or reputation, or look the link up on a blocklist. &ldquo;Looks legitimate&rdquo; is never a promise that a site is safe.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
 {% endblock %}

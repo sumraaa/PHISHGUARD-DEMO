@@ -40,10 +40,12 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         self.assertNotIn("Model Dashboard", html)
         self.assertNotIn("What Makes It Different", html)
 
-        # Plain-language Scanner controls and retention/Clear hooks
-        self.assertIn("Paste a URL or hostname to check", html)
-        self.assertIn('id="clear-btn"', html)
-        self.assertIn("scanner.js", html)
+        # Ported Scanner controls and retention/Clear hooks
+        self.assertIn("Check a link before you click it.", html)
+        self.assertIn("Paste a link or domain name", html)
+        self.assertIn('id="clear"', html)
+        self.assertIn("js/app.js", html)
+        self.assertIn("css/app.css", html)
         self.assertIn("Decision Tree", html)
         self.assertIn("Random Forest", html)
         self.assertIn("XGBoost", html)
@@ -70,31 +72,37 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             self.assertEqual(resp.status_code, 200)
             html = resp.get_data(as_text=True)
 
-            self.assertIn("Likely phishing", html)
-            self.assertIn(display_name, html)
-            self.assertIn("Model output probabilities", html)
-            self.assertIn("Phishing model output", html)
-            self.assertIn("Legitimate model output", html)
-            self.assertIn("URL signals the model used", html)
-            self.assertIn("What the model looked at (22 URL-only features)", html)
-            self.assertIn("Check another URL", html)
-            self.assertIn('id="analysis-model-select"', html)
+            # URL never stored in cookie header
+            set_cookie = resp.headers.get("Set-Cookie", "")
+            self.assertNotIn("192.168.0.58", set_cookie)
+
+            self.assertIn("This link looks like phishing.", html)
+            self.assertIn(f"Result from {display_name}", html)
+            self.assertIn("Phishing likelihood", html)
+            self.assertIn("Signals in this link", html)
+            self.assertIn("How the three models see it", html)
+            self.assertIn("What to do next", html)
+            self.assertIn("All 22 values the model saw", html)
+            self.assertIn("Check another link", html)
             self.assertIn('href="/"', html)
             self.assertIn('href="/research"', html)
 
             # URL rendered as plain text, never inside an anchor tag
-            self.assertIn(f'<code id="submitted-url-text" class="url-readout">{target_url}</code>', html)
+            self.assertIn(f'<code id="u">{target_url}</code>', html)
             self.assertNotIn(f'href="{target_url}"', html)
             self.assertNotIn("REAL-TIME URL ANALYSIS", html)
 
-            # Actionable phishing guidance without claiming safety
-            self.assertIn("Do not enter passwords", html)
-            self.assertLess(html.index("Check another URL"), html.index("What the model looked at"))
+            # Actionable phishing guidance without claiming safety or database checks
+            self.assertIn("passwords, card details or one-time codes", html)
+            self.assertNotIn("Trust score", html)
+            self.assertNotIn("database listings", html)
+            self.assertNotIn("No threats detected", html)
+            self.assertLess(html.index("Check another link"), html.index("All 22 values the model saw"))
 
         # /analysis renders last scan in session
         saved_resp = flow_client.get("/analysis")
         self.assertEqual(saved_resp.status_code, 200)
-        self.assertIn("Likely phishing", saved_resp.get_data(as_text=True))
+        self.assertIn("This link looks like phishing.", saved_resp.get_data(as_text=True))
 
     def test_all_three_models_on_valid_sample_and_model_switching(self) -> None:
         sample_url = "https://www.python.org"
@@ -104,12 +112,12 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         first_html = first.get_data(as_text=True)
         self.assertIn("Decision Tree", first_html)
-        self.assertIn("Likely legitimate", first_html)
-        self.assertIn("inputs the model considered", first_html)
-        self.assertIn("does not prove a destination is safe or unsafe", first_html)
-        self.assertIn("analysis.js", first_html)
+        self.assertIn("This link looks legitimate.", first_html)
+        self.assertIn("These are inputs the model considered, not reasons for the verdict.", first_html)
+        self.assertIn("not a guarantee that the site is safe", first_html)
+        self.assertIn("js/app.js", first_html)
 
-        # Switch models in-place on /analysis via JSON (fetch flow) and verify probabilities update
+        # Switch models via JSON (/analysis) and verify probabilities update
         dt_json = flow_client.post(
             "/analysis",
             json={"url": sample_url, "model": "decision_tree"},
@@ -131,17 +139,17 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         # Reloading GET /analysis reflects switched model
         after_rf = flow_client.get("/analysis")
         self.assertEqual(after_rf.status_code, 200)
-        self.assertIn("URL check result · Random Forest", after_rf.get_data(as_text=True))
+        self.assertIn("Result from Random Forest", after_rf.get_data(as_text=True))
 
-        # Switch via HTML form fallback to XGBoost
+        # Switch via HTML POST form to XGBoost ("View this model")
         xgb_html_resp = flow_client.post(
             "/analysis",
             data={"url": sample_url, "model": "xgboost"},
         )
         self.assertEqual(xgb_html_resp.status_code, 200)
         xgb_html = xgb_html_resp.get_data(as_text=True)
-        self.assertIn("URL check result · XGBoost", xgb_html)
-        self.assertIn(f'<code id="submitted-url-text" class="url-readout">{sample_url}</code>', xgb_html)
+        self.assertIn("Result from XGBoost", xgb_html)
+        self.assertIn(f'<code id="u">{sample_url}</code>', xgb_html)
 
     def test_url_profile_and_feature_stats_match_shared_extractor(self) -> None:
         diverse_urls = [
@@ -154,9 +162,6 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         for raw_url in diverse_urls:
             expected_parsed = parse_url_safely(raw_url)
             expected_feats = extract_url_features(raw_url)
-            url_len = expected_feats["url_length"]
-            expected_digit_ratio = round((expected_feats["count_digits"] / url_len) * 100.0, 2)
-            expected_special_ratio = round((expected_feats["count_special_chars"] / url_len) * 100.0, 2)
 
             api_resp = self.client.post("/api/predict", json={"url": raw_url, "model": "xgboost"})
             self.assertEqual(api_resp.status_code, 200)
@@ -169,72 +174,14 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             self.assertEqual(profile["scheme"], expected_parsed.scheme)
             self.assertEqual(profile["hostname"], expected_parsed.hostname)
             self.assertEqual(profile["path"], expected_parsed.path)
-            self.assertEqual(
-                profile["query_parameter_count"],
-                expected_feats["count_query_parameters"],
-            )
-            self.assertEqual(profile["url_length"], expected_feats["url_length"])
-
-            stats = payload["feature_stats"]
-            self.assertEqual(stats["url_length"], url_len)
-            self.assertEqual(stats["digit_ratio_pct"], expected_digit_ratio)
-            self.assertEqual(stats["special_ratio_pct"], expected_special_ratio)
-            self.assertEqual(
-                stats["segments"]["host_len"], expected_feats["hostname_length"]
-            )
-            self.assertEqual(
-                stats["segments"]["path_len"], expected_feats["path_length"]
-            )
-            self.assertEqual(
-                stats["segments"]["query_len"], expected_feats["query_length"]
-            )
-            count_by_key = {item["key"]: item for item in stats["count_items"]}
-            self.assertEqual(
-                count_by_key["subdomain_count"]["value"],
-                expected_feats["subdomain_count"],
-            )
-            self.assertEqual(
-                count_by_key["count_query_parameters"]["value"],
-                expected_feats["count_query_parameters"],
-            )
 
             html_resp = self.client.post("/", data={"url": raw_url, "model": "xgboost"})
             self.assertEqual(html_resp.status_code, 200)
             html = html_resp.get_data(as_text=True)
 
-            self.assertIn("URL profile", html)
-            self.assertIn("URL features used by the model", html)
-            self.assertIn(
-                "not a safety score or standalone explanation for the verdict", html
-            )
-            self.assertIn(
-                f'<code id="profile-normalized-url" class="url-readout">{escape(expected_parsed.raw_url, quote=True)}</code>',
-                html,
-            )
-            self.assertIn(f'<dd id="profile-scheme">{escape(expected_parsed.scheme, quote=True)}</dd>', html)
-            self.assertIn(
-                f'<code id="profile-hostname" class="url-readout">{escape(expected_parsed.hostname, quote=True)}</code>',
-                html,
-            )
-            expected_path_display = expected_parsed.path if expected_parsed.path else "(none)"
-            self.assertIn(
-                f'<code id="profile-path" class="url-readout">{escape(expected_path_display, quote=True)}</code>',
-                html,
-            )
-            self.assertIn(
-                f'<dd id="profile-query-count">{expected_feats["count_query_parameters"]}</dd>',
-                html,
-            )
-            self.assertIn(f'<dd id="profile-url-length">{url_len} chars</dd>', html)
-            self.assertIn(
-                f"{expected_digit_ratio:.1f}% ({expected_feats['count_digits']} / {url_len})",
-                html,
-            )
-            self.assertIn(
-                f"{expected_special_ratio:.1f}% ({expected_feats['count_special_chars']} / {url_len})",
-                html,
-            )
-            self.assertNotIn("normal URL", html)
+            self.assertIn("All 22 values the model saw", html)
+            for fname, fval in expected_feats.items():
+                self.assertIn(f"<div><span>{fname}</span><b>{fval}</b></div>", html)
 
     def test_bare_and_www_hostnames_normalize_to_https_and_preserve_input(self) -> None:
         cases = [
@@ -258,25 +205,15 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             self.assertEqual(api_json["url"], expected_normalized)
             self.assertEqual(api_json["submitted_url"], raw_input)
             self.assertEqual(api_json["features"], expected_feats)
-            self.assertEqual(api_json["url_profile"]["normalized_url"], expected_normalized)
-            self.assertEqual(
-                api_json["url_profile"]["scheme"],
-                "http" if expected_has_https == 0 else "https",
-            )
 
             flow_client = self.app.test_client()
             html_resp = flow_client.post("/", data={"url": raw_input, "model": "xgboost"})
             self.assertEqual(html_resp.status_code, 200, f"Expected HTML 200 for {raw_input!r}")
             html = html_resp.get_data(as_text=True)
             escaped_raw = escape(raw_input, quote=True)
-            self.assertIn(f'<code id="submitted-url-text" class="url-readout">{escaped_raw}</code>', html)
-            self.assertIn(f'id="analysis-url-hidden" name="url" value="{escaped_raw}"', html)
-            self.assertIn(
-                f'<code id="profile-normalized-url" class="url-readout">{escape(expected_normalized, quote=True)}</code>',
-                html,
-            )
+            self.assertIn(f'<code id="u">{escaped_raw}</code>', html)
+            self.assertIn(f'<input type="hidden" name="url" value="{escaped_raw}">', html)
 
-            # In-place model switch preserves exact entered text and normalized URL
             switch_resp = flow_client.post(
                 "/analysis",
                 json={"url": raw_input, "model": "decision_tree"},
@@ -334,7 +271,7 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
                 resp = self.client.post("/", data={"url": bad_url, "model": "xgboost"})
                 self.assertEqual(resp.status_code, 400, f"Expected 400 for {bad_url!r}")
                 html = resp.get_data(as_text=True)
-                self.assertIn('id="url-error"', html)
+                self.assertIn('id="err"', html)
                 if "\n" not in bad_url:
                     self.assertIn(f'value="{escape(bad_url, quote=True)}"', html)
 
@@ -359,10 +296,10 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         resp = client.post("/", data={"url": "https://www.python.org", "model": "stub_model"})
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn("Likely phishing", html)
-        self.assertIn("Stub Classifier", html)
+        self.assertIn("This link looks like phishing.", html)
+        self.assertIn("Result from Stub Classifier", html)
         self.assertIn("did not return class probability estimates", html)
-        self.assertIn('id="prob-visual-container" hidden', html)
+        self.assertNotIn('<div class="big" id="num">', html)
         self.assertNotIn("0.00%", html)
 
     def test_failure_cases_preserve_raw_input_and_show_error(self) -> None:
@@ -371,7 +308,7 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         self.assertEqual(empty_resp.status_code, 400)
         empty_html = empty_resp.get_data(as_text=True)
         self.assertIn("non-empty URL", empty_html)
-        self.assertIn('aria-live="polite"', empty_html)
+        self.assertIn('role="alert"', empty_html)
 
         # Whitespace-only preserves exact whitespace in value attribute
         ws_resp = self.client.post("/", data={"url": "   ", "model": "xgboost"})
@@ -387,7 +324,7 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
 
         # Ensure Scanner returns expected controls
         get_html = self.client.get("/").get_data(as_text=True)
-        self.assertIn("Paste a URL or hostname to check", get_html)
+        self.assertIn("Paste a link or domain name", get_html)
 
         # Over-length URL preserves input
         over_url = "https://example.com/" + ("a" * 4100)
@@ -428,20 +365,32 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         res_resp = self.client.get("/research")
         self.assertEqual(res_resp.status_code, 200)
         html = res_resp.get_data(as_text=True)
-        self.assertIn("47,074 URLs from a stratified random 80:20 split", html)
-        self.assertIn("Not live threat intelligence", html)
-        self.assertIn("leads held-out accuracy", html)
-        self.assertIn("lowest false-positive rate", html)
-        self.assertIn("dashboard.js", html)
+        self.assertIn("47,074 links from a stratified random 80:20 split", html)
+        self.assertIn("Held-out test results, not live threat intelligence.", html)
+        self.assertIn("Six metrics, three models", html)
+        self.assertIn("Confusion matrices", html)
+        self.assertIn("Which features the model leaned on", html)
 
         expected = json.loads(
             Path("outputs/model_comparison.json").read_text(encoding="utf-8")
         )
         for row in expected:
             self.assertIn(row["Model"], html)
-            self.assertIn(f"{row['Accuracy']:.6f}", html)
-            self.assertIn(f"{row['ROC-AUC']:.6f}", html)
+            self.assertIn(f"{row['Accuracy']:.5f}", html)
+            self.assertIn(f"{row['ROC-AUC']:.5f}", html)
+            self.assertIn(f"{row['False Positive Rate'] * 100:.3f}%", html)
             self.assertIn(f"{row['TN']:,}", html)
+            self.assertIn(f"{row['FP']}", html)
+            self.assertIn(f"{row['FN']}", html)
+            self.assertIn(f"{row['TP']:,}", html)
+
+        # Zero inline style attributes on any rendered page
+        for page_html in (
+            self.client.get("/").get_data(as_text=True),
+            self.client.post("/", data={"url": "https://www.python.org", "model": "xgboost"}).get_data(as_text=True),
+            html,
+        ):
+            self.assertNotRegex(page_html, r'\sstyle=["\']')
 
     def test_security_xss_escaping_and_no_external_assets(self) -> None:
         xss_url = 'https://evil.example/?q=<script>alert("xss")</script>&a=\'1\''
@@ -457,7 +406,7 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
         err_resp = self.client.post("/", data={"url": ctrl_xss, "model": "xgboost"})
         self.assertEqual(err_resp.status_code, 400)
         err_html = err_resp.get_data(as_text=True)
-        self.assertNotIn("<script>", err_html.split("<body>", 1)[1])
+        self.assertNotIn("<script>", err_html.split("<body", 1)[1])
         self.assertIn("&lt;script&gt;", err_html)
 
         # No external asset URLs in link/script/img tags across all pages
@@ -541,6 +490,49 @@ class TestFlaskAppWithTrainedModels(unittest.TestCase):
             Path("outputs/model_comparison.json").read_text(encoding="utf-8")
         )
         self.assertEqual(results_json["comparison_rows"], expected)
+
+    def test_ported_copy_privacy_and_baseline_parity(self) -> None:
+        scanner_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Check a link before you click it.", scanner_html)
+        self.assertIn("What this can and can&rsquo;t tell you", scanner_html)
+
+        for forbidden in (
+            "Trust score",
+            "Threat Databases",
+            "OpenPhish",
+            "URLhaus",
+            "Google Safe Browsing",
+            "database listings",
+            "No threats detected",
+        ):
+            self.assertNotIn(forbidden, scanner_html)
+
+        # Verify cookie/redirect privacy and parity against baseline snapshot if recorded
+        baseline_path = Path("verification/baseline_predictions.json")
+        if baseline_path.is_file():
+            baseline_rows = json.loads(baseline_path.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(baseline_rows), 30)
+            for row in baseline_rows:
+                resp = self.client.post(
+                    "/api/predict",
+                    json={"url": row["url"], "model": row["model"]},
+                )
+                self.assertEqual(resp.status_code, row["status"])
+                payload = resp.get_json()
+                self.assertEqual(payload["prediction"], row["prediction"])
+                self.assertEqual(payload["predicted_class"], row["predicted_class"])
+                self.assertEqual(payload["is_phishing"], row["is_phishing"])
+                self.assertAlmostEqual(
+                    payload["probabilities"]["phishing"],
+                    row["probabilities"]["phishing"],
+                    places=6,
+                )
+                self.assertAlmostEqual(
+                    payload["probabilities"]["legitimate"],
+                    row["probabilities"]["legitimate"],
+                    places=6,
+                )
+                self.assertEqual(payload["features"], row["features"])
 
 
 class TestFlaskAppMissingOrInvalidArtifacts(unittest.TestCase):
