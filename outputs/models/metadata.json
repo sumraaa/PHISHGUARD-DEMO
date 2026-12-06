@@ -1,0 +1,115 @@
+{
+  "feature_names": [
+    "url_length",
+    "hostname_length",
+    "path_length",
+    "query_length",
+    "count_dots",
+    "count_hyphens",
+    "count_at",
+    "count_question",
+    "count_equals",
+    "count_underscores",
+    "count_percent",
+    "count_slash",
+    "count_digits",
+    "count_letters",
+    "count_special_chars",
+    "has_https",
+    "has_ip_address",
+    "subdomain_count",
+    "has_url_shortener",
+    "has_suspicious_keyword",
+    "has_port",
+    "count_query_parameters"
+  ],
+  "feature_count": 22,
+  "label_mapping": {
+    "0": "legitimate",
+    "1": "phishing"
+  },
+  "positive_class": 1,
+  "negative_class": 0,
+  "numeric_label_convention": "one-is-legitimate",
+  "split": {
+    "test_size": 0.2,
+    "random_state": 42,
+    "stratify": true,
+    "train_rows": 188296,
+    "test_rows": 47074,
+    "train_legitimate": 107880,
+    "train_phishing": 80416,
+    "test_legitimate": 26970,
+    "test_phishing": 20104
+  },
+  "dataset_summary": {
+    "source_path": "PhiUSIIL_Phishing_URL_Dataset.csv",
+    "url_column": "URL",
+    "label_column": "label",
+    "numeric_label_convention": "one-is-legitimate",
+    "total_columns_in_csv": 56,
+    "ignored_columns_count": 54,
+    "raw_rows": 235795,
+    "missing_rows_dropped": 0,
+    "duplicate_urls_dropped": 425,
+    "conflicting_duplicate_urls": 0,
+    "clean_rows": 235370,
+    "legitimate_count": 134850,
+    "phishing_count": 100520
+  },
+  "models": {
+    "decision_tree": {
+      "display_name": "Decision Tree",
+      "file": "decision_tree.joblib",
+      "hyperparameters": {
+        "max_depth": 18,
+        "min_samples_split": 4,
+        "class_weight": "balanced",
+        "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+        "hard_https_root_phish_weight": 12.0,
+        "random_state": 42
+      }
+    },
+    "random_forest": {
+      "display_name": "Random Forest",
+      "file": "random_forest.joblib",
+      "hyperparameters": {
+        "n_estimators": 200,
+        "max_depth": 28,
+        "class_weight": "balanced_subsample",
+        "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+        "hard_https_root_phish_weight": 12.0,
+        "n_jobs": -1,
+        "random_state": 42
+      }
+    },
+    "xgboost": {
+      "display_name": "XGBoost",
+      "file": "xgboost.joblib",
+      "hyperparameters": {
+        "n_estimators": 300,
+        "max_depth": 6,
+        "learning_rate": 0.05,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "tfidf_char_wb_ngrams": "3-5 (max_features=600)",
+        "hard_https_root_phish_weight": 12.0,
+        "objective": "binary:logistic",
+        "eval_metric": "logloss",
+        "n_jobs": -1,
+        "random_state": 42
+      }
+    }
+  },
+  "package_versions": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "matplotlib": "3.11.2",
+    "joblib": "1.6.0"
+  },
+  "generated_at_utc": "2026-12-03T16:46:04.028030+00:00"
+}

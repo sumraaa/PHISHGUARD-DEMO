@@ -328,7 +328,7 @@ def run_training_pipeline(
         results.append(metrics)
 
         model_path = models_dir / f"{model_key}.joblib"
-        joblib.dump(estimator, model_path)
+        joblib.dump(estimator, model_path, compress=3)
 
         model_metadata[model_key] = {
             "display_name": display_name,

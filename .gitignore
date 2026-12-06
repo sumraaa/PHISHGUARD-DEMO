@@ -17,13 +17,16 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Datasets, research documents & generated model/plot outputs
+# Large datasets, research PDFs, local prototypes & agent metadata
 *.csv
+!outputs/model_comparison.csv
 *.pdf
 *.xlsx
 *.xls
 *.zip
-outputs/
+phishguard-ui-prototype/
+.agents/
+skills-lock.json
 
 # Logs, temporary, verification & OS files
 verification/

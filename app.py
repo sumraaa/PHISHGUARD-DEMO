@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import ipaddress
 import json
+import os
 import re
 import secrets
 from collections import OrderedDict
@@ -990,8 +991,13 @@ def create_app(
 ) -> Flask:
     """Create and configure the PHISHGUARD Flask application."""
     app = Flask(__name__)
-    app.secret_key = secrets.token_hex(32)
+    app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+    base_dir = Path(__file__).resolve().parent
     resolved_models_dir = Path(models_dir)
+    if not resolved_models_dir.is_absolute() and not resolved_models_dir.exists():
+        candidate_models_dir = base_dir / resolved_models_dir
+        if candidate_models_dir.exists():
+            resolved_models_dir = candidate_models_dir
     resolved_outputs_dir = (
         Path(outputs_dir) if outputs_dir is not None else resolved_models_dir.parent
     )
